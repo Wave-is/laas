@@ -1,25 +1,19 @@
 # Development handoff
 
-Updated: 2026-11-10. **High-Load System Responsiveness, Non-Blocking Architecture & Direct In-Process NVML Telemetry (v0.2.0-beta.28).**
+Updated: 2026-11-11. **Remote Node 80K Context, Multimodal Vision Support & Qwen Code Dynamic Sync (v0.2.0-beta.28).**
 
 ## Текущая работа
-- **Цель**: Обеспечить абсолютную отзывчивость и надежность панели Station при 100% нагрузке на GPU/ПК (исключить состояние «Не отвечает», зависание окна, задержки открытия из трея и зависание опроса).
-- **Этап**: Сборка дистрибутива и публикация релиза v0.2.0-beta.28 со всеми исправлениями (NVML C-API, принудительный приоритет, защита очереди трея от переполнения, автообнаружение движка).
-- **Следующий конкретный шаг**: Собрать инсталлятор `build_installer.ps1` и опубликовать релиз v0.2.0-beta.28.
-- **Критерий завершения**: Инсталлятор собран, SHA256 проверен, релиз опубликован на GitHub.
+- **Цель**: Синхронизировать конфигурацию удаленной ноды друга (Friend A4000) с обновленным контекстом (81920 / 80K токенов вместо старых 64K), поддержкой проектора зрения (Vision mmproj F16) и вызова инструментов в адаптере Qwen Code Desktop.
+- **Этап**: Завершено. Обновлено распознавание параметров `meta.n_ctx` и `capabilities` в `src/node_models.py`, динамическое вычисление названия и параметров контекста в `src/agents/qwen_code/adapter.py`, синхронизированы настройки `~/.qwen/settings.json`, добавлены тесты.
+- **Следующий конкретный шаг**: Проверить запуск Qwen Code с профилем `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]`.
+- **Критерий завершения**: Qwen Code видит модель с окном контекста 81920 и активной поддержкой изображений/зрения; все 297 тестов пройдены.
 - **Подтверждённые результаты**:
-  1. Прямой опрос `nvml.dll` через ctypes в `src/hardware.py`, `src/gpu_details.py`, `src/metrics_history.py` выполняется за <0.5 мс без вызовов subprocess и блокировок пайпов ОС.
-  2. Кэширование DXGI адаптеров (60с) и топологии/NVLink (300с) устранило нагрузку на вызовы драйвера дисплея во время инференса.
-  3. `ABOVE_NORMAL_PRIORITY_CLASS` (0x8000) в `main.pyw` защищает цикл сообщений GUI и кнопки экстренной остановки от вытеснения вычислительными потоками LLM.
-  4. Квантование обработки событий в `_drain_events` (макс. 8 за тик) и слияние (coalescing) телеметрии предотвращают переполнение очереди и гарантируют постоянную работу `PeekMessage` Windows DWM.
-  5. Пропуск повторной отрисовки холстов/виджетов при свернутом окне разгружает CPU/GPU.
-  6. Функция `restore_window()` через `ShowWindow(SW_RESTORE)` + `SetForegroundWindow` гарантированно восстанавливает окно из трея поверх других приложений.
-  7. Устранен `AttributeError: gpu_combo` и сиротский баннер «Отменить запуск».
-  8. Устранена потеря кликов по трею (`Tray action queue is busy`): телеметрия ограничена `qsize() < 2`, а `_enqueue_tray` вытесняет устаревшие события в пользу действий пользователя.
-  9. Автоматизировано обнаружение установленного движка в `%LOCALAPPDATA%` и `D:\AI` в `src/model_server.py`.
-  10. Все 295 тестов пройдены успешно.
-- **Следующий конкретный шаг**: Собрать дистрибутив и опубликовать релиз v0.2.0-beta.27 для OTA обновления.
-- **Критерий завершения**: EXE и инсталлятор собраны, хэши проверены, релиз опубликован на GitHub.
+  1. Live эндпоинт `http://195.211.60.102:8080/v1/models` и `/slots` отдаёт `"n_ctx": 81920` и `capabilities: ["completion", "multimodal"]`.
+  2. `src/node_models.py` корректно извлекает `meta.n_ctx` (81920) и мультимодальные флаги (`vision=True`, `tool_calling=True`).
+  3. `src/agents/qwen_code/adapter.py` генерирует профиль `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]` с `contextWindowSize: 81920`, `modalities.image: true`, `capabilities.vision: true`, `capabilities.agent: true`.
+  4. Файл настроек `~/.qwen/settings.json` успешно синхронизирован.
+  5. Описание ноды в `station.yaml` обновлено: `Remote Worker • RTX A4000 16GB • 80K Context • Vision F16 • MTP2`.
+  6. Все 297 тестов пройдены успешно.
 
 Current progress:
 - **Startup Progress Banner Orphan Fix (`src/ui/startup_controls.py`)**: Removed duplicate frame creation inside `_build_startup_settings` that previously overwrote `self.startup_banner`, causing `grid_remove()` in `_startup_done` to operate on an un-gridded instance while leaving the active banner visible on screen.

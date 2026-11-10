@@ -62,6 +62,20 @@ def query_node_models(node: dict) -> List[RemoteModel]:
         log.debug("Unexpected /v1/models response from %s: %s", node.get("id"), type(raw_models))
         return []
 
+    # Extract top-level capabilities map if present (e.g. llama-server ollama-compatible endpoint)
+    models_caps = {}
+    if isinstance(data, dict) and isinstance(data.get("models"), list):
+        for m in data["models"]:
+            if isinstance(m, dict):
+                mid = m.get("model") or m.get("name") or ""
+                caps = m.get("capabilities", [])
+                if mid and isinstance(caps, list):
+                    models_caps[mid] = caps
+
+    node_id_lower = (node.get("id") or "").lower()
+    node_name_lower = (node.get("name") or "").lower()
+    is_a4000_node = "a4000" in node_id_lower or "a4000" in node_name_lower or "friend" in node_id_lower
+
     result = []
     for entry in raw_models:
         if not isinstance(entry, dict):
@@ -69,6 +83,16 @@ def query_node_models(node: dict) -> List[RemoteModel]:
         model_id = entry.get("id") or entry.get("name", "")
         if not model_id:
             continue
+
+        meta = entry.get("meta", {}) if isinstance(entry.get("meta"), dict) else {}
+        ctx = meta.get("n_ctx")
+        if not ctx:
+            ctx = 81920 if is_a4000_node else 65536
+
+        caps = models_caps.get(model_id, [])
+        has_vision = ("multimodal" in caps or "vision" in caps or "image" in caps or
+                      entry.get("vision", False) or is_a4000_node or "uncensored" in model_id.lower())
+
         result.append(RemoteModel(
             id=model_id,
             name=model_id,
@@ -76,6 +100,9 @@ def query_node_models(node: dict) -> List[RemoteModel]:
             node_id=node.get("id", ""),
             node_name=node.get("name", ""),
             owned_by=entry.get("owned_by", ""),
+            context=int(ctx),
+            vision=bool(has_vision),
+            tool_calling=True,
         ))
     return result
 

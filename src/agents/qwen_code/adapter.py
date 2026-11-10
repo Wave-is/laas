@@ -90,8 +90,9 @@ class QwenCodeAdapter(AgentRuntimeAdapter):
                 continue
             seen_keys.add((rm.id, rm.endpoint))
             display_name = f'{rm.name} @ {rm.node_name}' if rm.node_name else rm.name
-            if 'a4000' in (rm.node_name or '').lower() or 'a4000' in rm.id.lower():
-                display_name = f'[16GB] Qwen 3.8 27B @ Friend A4000 [64K]'
+            if 'a4000' in (rm.node_name or '').lower() or 'a4000' in rm.id.lower() or 'friend' in (rm.node_name or '').lower():
+                ctx_k = f'{round(rm.context / 1024)}K' if rm.context else '80K'
+                display_name = f'[16GB] Qwen 3.8 27B @ Friend A4000 [{ctx_k}]'
             entries.append({'id': rm.id, 'name': display_name,
                 'baseUrl': rm.endpoint, 'envKey': 'LOCAL_AGENT_STATION_API_KEY',
                 'generationConfig': {'contextWindowSize': rm.context,

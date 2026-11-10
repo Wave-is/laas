@@ -126,6 +126,76 @@ class TestNodeModels(unittest.TestCase):
                 self.assertEqual(providers_entry[1]["baseUrl"], "http://192.168.1.100:9292/v1")
                 self.assertIn("AI Station", providers_entry[1]["name"])
 
+    def test_query_node_models_meta_and_capabilities(self):
+        node = {
+            "id": "friend-a4000",
+            "name": "Friend RTX A4000",
+            "url": "http://195.211.60.102:8080/v1",
+            "type": "llama_server",
+        }
+        mock_data = {
+            "data": [
+                {
+                    "id": "qwen3.8-27b",
+                    "meta": {"n_ctx": 81920},
+                    "owned_by": "ollama",
+                }
+            ],
+            "models": [
+                {
+                    "name": "qwen3.8-27b",
+                    "capabilities": ["completion", "multimodal"],
+                }
+            ],
+        }
+        mock_response = MagicMock()
+        mock_response.read.return_value = json.dumps(mock_data).encode("utf-8")
+        mock_response.__enter__.return_value = mock_response
+
+        with patch("urllib.request.urlopen", return_value=mock_response):
+            models = query_node_models(node)
+
+        self.assertEqual(len(models), 1)
+        m = models[0]
+        self.assertEqual(m.id, "qwen3.8-27b")
+        self.assertEqual(m.context, 81920)
+        self.assertTrue(m.vision)
+        self.assertTrue(m.tool_calling)
+
+    def test_qwen_adapter_remote_a4000_80k(self):
+        adapter = QwenCodeAdapter()
+        adapter.schema_confirmed = True
+
+        remote_model = RemoteModel(
+            id="qwen3.8-27b",
+            name="qwen3.8-27b",
+            endpoint="http://195.211.60.102:8080/v1",
+            node_id="friend-a4000",
+            node_name="Friend A4000",
+            context=81920,
+            vision=True,
+            tool_calling=True,
+        )
+
+        with patch.object(adapter, "get_config_locations", return_value=MagicMock(data={"user": "C:/fake/settings.json"})):
+            with patch("src.agents.qwen_code.adapter.preview_merge") as mock_merge:
+                mock_merge.return_value = MagicMock()
+                res = adapter.configure_model_provider([], cluster_models=[remote_model])
+                self.assertTrue(res.ok)
+
+                call_args = mock_merge.call_args[0]
+                changes = call_args[1]
+                providers_entry = next(val for key, val in changes if key == ["modelProviders", "local-agent-station"])
+                self.assertEqual(len(providers_entry), 1)
+                entry = providers_entry[0]
+                self.assertEqual(entry["id"], "qwen3.8-27b")
+                self.assertEqual(entry["name"], "[16GB] Qwen 3.8 27B @ Friend A4000 [80K]")
+                self.assertEqual(entry["generationConfig"]["contextWindowSize"], 81920)
+                self.assertTrue(entry["generationConfig"]["modalities"]["image"])
+                self.assertTrue(entry["capabilities"]["vision"])
+                self.assertTrue(entry["capabilities"]["agent"])
+
+
 
 if __name__ == "__main__":
     unittest.main()

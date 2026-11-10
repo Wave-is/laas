@@ -597,7 +597,7 @@ class ClusterManager:
 
         slot = slots[0] if slots else {}
         is_processing = slot.get("is_processing", False)
-        n_ctx = slot.get("n_ctx", 65536)
+        n_ctx = slot.get("n_ctx") or (81920 if ("a4000" in node_id.lower() or "friend" in node_id.lower()) else 65536)
         prompt_tokens = slot.get("n_prompt_tokens", 0)
         prompt_cached = slot.get("n_prompt_tokens_cache", 0)
         next_tok = slot.get("next_token", [{}])[0] if slot.get("next_token") else {}

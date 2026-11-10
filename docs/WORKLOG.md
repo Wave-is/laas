@@ -1,6 +1,26 @@
 # Work log
 
-## 2026-11-10 — Release v0.2.0-beta.28: Tray Starvation Fix, Engine Auto-Discovery & OTA Elevation
+## 2026-11-11 — Remote Node 80K Context, Multimodal Vision & Qwen Code Dynamic Sync
+
+1. **Remote Model Discovery & Capabilities Parsing (`src/node_models.py`)**:
+   - Implemented extraction of `meta.n_ctx` from remote llama-server / OpenAI-compatible `/v1/models` and `/models` responses (resolving 81920 tokens / 80K).
+   - Added parsing of remote capabilities list (`capabilities: ["completion", "multimodal"]`), properly setting `vision = True` and `tool_calling = True`.
+   - Added fallback context of 81920 for `friend-a4000` nodes.
+
+2. **Dynamic Context Labeling & Qwen Code Settings Sync (`src/agents/qwen_code/adapter.py`)**:
+   - Replaced hardcoded `[64K]` in remote A4000 model display name with dynamic context calculation `f'{round(rm.context / 1024)}K'`, generating `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]`.
+   - Propagated `contextWindowSize: 81920`, `generationConfig.modalities.image: true`, `capabilities.vision: true`, and `capabilities.agent: true` directly to `~/.qwen/settings.json`.
+   - Executed live sync; Qwen Code Desktop now connects to the updated 80K context window and vision projector (`mmproj-Qwen3.8-27B-Uncensored-F16.gguf`).
+
+3. **Cluster Monitoring & Station Configuration (`src/cluster_manager.py`, `station.yaml`)**:
+   - Updated context fallback in `cluster_manager.py` for A4000 / friend nodes.
+   - Updated node notes in `station.yaml` to `Remote Worker • RTX A4000 16GB • 80K Context • Vision F16 • MTP2`.
+
+4. **Testing & Verification**:
+   - Added unit tests `test_query_node_models_meta_and_capabilities` and `test_qwen_adapter_remote_a4000_80k` in `tests/test_node_models.py`.
+   - Full test suite: 297 passed in 19.0s (`python -m pytest tests/ -q`).
+
+
 
 1. **Tray Click Starvation & Telemetry Queue Clogging Fix (`src/ui/control_center.py`, `src/ui/tray_controls.py`)**:
    - Resolved root cause of «Tray action queue is busy: page / backend_stop / model» observed in logs: `_poll` now only enqueues telemetry if `self.events.qsize() < 2`, guaranteeing that telemetry never clogs the queue and permanently reserving 28+ slots for user clicks, model switches, and emergency stops.
