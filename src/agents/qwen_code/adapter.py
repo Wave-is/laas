@@ -101,7 +101,8 @@ class QwenCodeAdapter(AgentRuntimeAdapter):
                 'capabilities': {'vision': rm.vision, 'agent': rm.tool_calling}})
         path = self.get_config_locations().data['user']
         preview = preview_merge(path, [(['modelProviders', MANAGED_ID], entries),
-            (['providerProtocol', MANAGED_ID], 'openai')])
+            (['providerProtocol', MANAGED_ID], 'openai'),
+            (['env', 'LOCAL_AGENT_STATION_API_KEY'], 'local-station')])
         return Result(Support.SUPPORTED, data=preview)
 
     def configure_model_binding(self, model):
@@ -109,7 +110,8 @@ class QwenCodeAdapter(AgentRuntimeAdapter):
             return unsupported(tr('Формат настроек этой версии Qwen Code не распознан — автоматическая настройка модели отключена.'))
         return Result(Support.SUPPORTED, data=preview_merge(self.get_config_locations().data['user'], [
             (['model', 'name'], model.backend_model_id), (['model', 'baseUrl'], model.endpoint),
-            (['security', 'auth', 'selectedType'], 'openai')]))
+            (['security', 'auth', 'selectedType'], 'openai'),
+            (['env', 'LOCAL_AGENT_STATION_API_KEY'], 'local-station')]))
 
     def binding_ready(self, model):
         try:
