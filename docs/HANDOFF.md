@@ -11,9 +11,10 @@ Updated: 2026-11-11. **Remote Node 80K Context, Multimodal Vision Support & Qwen
   1. Live эндпоинт `http://195.211.60.102:8080/v1/models` и `/slots` отдаёт `"n_ctx": 81920` и `capabilities: ["completion", "multimodal"]`.
   2. `src/node_models.py` корректно извлекает `meta.n_ctx` (81920) и мультимодальные флаги (`vision=True`, `tool_calling=True`).
   3. `src/agents/qwen_code/adapter.py` генерирует профиль `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]` с `contextWindowSize: 81920`, `modalities.image: true`, `capabilities.vision: true`, `capabilities.agent: true`.
-  4. Файл настроек `~/.qwen/settings.json` успешно синхронизирован.
-  5. Описание ноды в `station.yaml` обновлено: `Remote Worker • RTX A4000 16GB • 80K Context • Vision F16 • MTP2`.
-  6. Все 297 тестов пройдены успешно.
+  4. Устранена ошибка Qwen Code `Missing credentials for modelProviders model 'qwen3.8-27b' (LOCAL_AGENT_STATION_API_KEY)`: ключ `LOCAL_AGENT_STATION_API_KEY: 'local-station'` автоматически прописывается в секцию `env` в `~/.qwen/settings.json` и в пользовательские переменные среды Windows.
+  5. Файл настроек `~/.qwen/settings.json` успешно синхронизирован.
+  6. Описание ноды в `station.yaml` обновлено: `Remote Worker • RTX A4000 16GB • 80K Context • Vision F16 • MTP2`.
+  7. Все 297 тестов пройдены успешно.
 
 Current progress:
 - **Startup Progress Banner Orphan Fix (`src/ui/startup_controls.py`)**: Removed duplicate frame creation inside `_build_startup_settings` that previously overwrote `self.startup_banner`, causing `grid_remove()` in `_startup_done` to operate on an un-gridded instance while leaving the active banner visible on screen.

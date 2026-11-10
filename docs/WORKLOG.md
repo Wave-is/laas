@@ -10,6 +10,7 @@
 2. **Dynamic Context Labeling & Qwen Code Settings Sync (`src/agents/qwen_code/adapter.py`)**:
    - Replaced hardcoded `[64K]` in remote A4000 model display name with dynamic context calculation `f'{round(rm.context / 1024)}K'`, generating `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]`.
    - Propagated `contextWindowSize: 81920`, `generationConfig.modalities.image: true`, `capabilities.vision: true`, and `capabilities.agent: true` directly to `~/.qwen/settings.json`.
+   - Resolved `Missing credentials for modelProviders model 'qwen3.8-27b'. Current configured envKey: 'LOCAL_AGENT_STATION_API_KEY'`: injected `LOCAL_AGENT_STATION_API_KEY: 'local-station'` into `preview_merge` under `['env', 'LOCAL_AGENT_STATION_API_KEY']` and configured the user Windows environment variable so Qwen Code Desktop seamlessly authenticates regardless of how it was started.
    - Executed live sync; Qwen Code Desktop now connects to the updated 80K context window and vision projector (`mmproj-Qwen3.8-27B-Uncensored-F16.gguf`).
 
 3. **Cluster Monitoring & Station Configuration (`src/cluster_manager.py`, `station.yaml`)**:
