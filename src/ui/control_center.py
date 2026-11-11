@@ -258,7 +258,9 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             else:
                 self.status_label.configure(text=msg, text_color=WARNING)
             return
-        UpdateDialog(self)
+        elif update_manager.state in (UpdateState.AVAILABLE, UpdateState.ERROR, UpdateState.IDLE):
+            update_manager.start_download()
+            return
 
     def _initial_update_check(self):
         if not self.stop_event.is_set() and config.get('app_update_check', True):

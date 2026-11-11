@@ -207,7 +207,7 @@ class UpdateManager:
             if self.state == self.STATE_AVAILABLE:
                 try:
                     from .config import config
-                    if config.get('app_update_auto_download', False):
+                    if config.get('app_update_auto_download', True):
                         self.start_download()
                 except Exception:
                     pass
@@ -372,9 +372,15 @@ Start-Sleep -Milliseconds 800
 # ---- 3. Run installer (per-user by default; elevates with UAC if target is in Program Files or code 5) ----
 $installer = '{str(self.installer_path)}'
 $installerArgList = @({ps_arg_elems})
+$isProgramFiles = '{target_dir}'.ToLower().Contains('program files')
 Log "Running installer: $installer $($installerArgList -join ' ')"
 try {{
-    $p = Start-Process -FilePath $installer -ArgumentList $installerArgList -Wait -PassThru -ErrorAction Stop
+    if ($isProgramFiles) {{
+        Log "Target directory is in Program Files. Elevating installer with -Verb RunAs..."
+        $p = Start-Process -FilePath $installer -ArgumentList $installerArgList -Verb RunAs -Wait -PassThru -ErrorAction Stop
+    }} else {{
+        $p = Start-Process -FilePath $installer -ArgumentList $installerArgList -Wait -PassThru -ErrorAction Stop
+    }}
     $exitCode = if ($p) {{ $p.ExitCode }} else {{ -1 }}
 }} catch {{
     Log "Installer launch exception: $($_.Exception.Message)"
@@ -382,8 +388,8 @@ try {{
 }}
 Log "Installer finished with exit code $exitCode"
 
-if ($exitCode -notin @(0, 6)) {{
-    if ($exitCode -eq 5 -or '{target_dir}'.ToLower().Contains('program files')) {{
+if ($exitCode -notin @(0, 6) -and -not $isProgramFiles) {{
+    if ($exitCode -eq 5) {{
         Log 'Installer returned exit code 5 (Elevation Required). Retrying with -Verb RunAs...'
         try {{
             $p = Start-Process -FilePath $installer -ArgumentList $installerArgList -Verb RunAs -Wait -PassThru -ErrorAction Stop
