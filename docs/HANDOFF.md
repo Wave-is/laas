@@ -1,20 +1,18 @@
 # Development handoff
 
-Updated: 2026-11-11. **Remote Node 80K Context, Multimodal Vision Support & Qwen Code Dynamic Sync (v0.2.0-beta.28).**
+Updated: 2026-11-11. **Silent Telegram-Style OTA Updates & Exit Code 5 Elimination (v0.2.0-beta.28).**
 
 ## Текущая работа
-- **Цель**: Синхронизировать конфигурацию удаленной ноды друга (Friend A4000) с обновленным контекстом (81920 / 80K токенов вместо старых 64K), поддержкой проектора зрения (Vision mmproj F16) и вызова инструментов в адаптере Qwen Code Desktop.
-- **Этап**: Завершено. Обновлено распознавание параметров `meta.n_ctx` и `capabilities` в `src/node_models.py`, динамическое вычисление названия и параметров контекста в `src/agents/qwen_code/adapter.py`, синхронизированы настройки `~/.qwen/settings.json`, добавлены тесты.
-- **Следующий конкретный шаг**: Проверить запуск Qwen Code с профилем `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]`.
-- **Критерий завершения**: Qwen Code видит модель с окном контекста 81920 и активной поддержкой изображений/зрения; все 297 тестов пройдены.
+- **Цель**: Бесшовное автообновление по образцу Telegram — без всплывающих окон, со скрытой фоновой загрузкой и перезапуском по одной кнопке в боковом меню; устранение ошибки с кодом 5 при установке в Program Files.
+- **Этап**: Завершено. Убран вызов модального окна `UpdateDialog` при клике на обновление, включена фоновая автозагрузка (`app_update_auto_download: true`), добавлено прямое повышение UAC (`-Verb RunAs`) для Program Files, установлена и запущена актуальная версия `v0.2.0-beta.28`.
+- **Следующий конкретный шаг**: Проверить работу обновленной версии v0.2.0-beta.28 на живом ПК.
+- **Критерий завершения**: Приложение обновлено до v0.2.0-beta.28, работает без всплывающих окон обновления, все 297 тестов пройдены.
 - **Подтверждённые результаты**:
-  1. Live эндпоинт `http://195.211.60.102:8080/v1/models` и `/slots` отдаёт `"n_ctx": 81920` и `capabilities: ["completion", "multimodal"]`.
-  2. `src/node_models.py` корректно извлекает `meta.n_ctx` (81920) и мультимодальные флаги (`vision=True`, `tool_calling=True`).
-  3. `src/agents/qwen_code/adapter.py` генерирует профиль `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]` с `contextWindowSize: 81920`, `modalities.image: true`, `capabilities.vision: true`, `capabilities.agent: true`.
-  4. Устранена ошибка Qwen Code `Missing credentials for modelProviders model 'qwen3.8-27b' (LOCAL_AGENT_STATION_API_KEY)`: ключ `LOCAL_AGENT_STATION_API_KEY: 'local-station'` автоматически прописывается в секцию `env` в `~/.qwen/settings.json` и в пользовательские переменные среды Windows.
-  5. Файл настроек `~/.qwen/settings.json` успешно синхронизирован.
-  6. Описание ноды в `station.yaml` обновлено: `Remote Worker • RTX A4000 16GB • 80K Context • Vision F16 • MTP2`.
-  7. Все 297 тестов пройдены успешно.
+  1. В `src/ui/control_center.py` клик по кнопке обновления запускает прямую фоновую загрузку без всплывающего окна `UpdateDialog`.
+  2. В `src/app_updates.py` включена фоновая загрузка по умолчанию (`app_update_auto_download: true`).
+  3. В `src/app_updates.py` добавлена прямая обработка `Program Files` с повышением `-Verb RunAs` для устранения ошибки с кодом 5 (Access Denied).
+  4. Приложение в `%LOCALAPPDATA%\Programs\Local Agent AI Station` обновлено до `v0.2.0-beta.28` и запущено.
+  5. Все 297 тестов пройдены успешно.
 
 Current progress:
 - **Startup Progress Banner Orphan Fix (`src/ui/startup_controls.py`)**: Removed duplicate frame creation inside `_build_startup_settings` that previously overwrote `self.startup_banner`, causing `grid_remove()` in `_startup_done` to operate on an un-gridded instance while leaving the active banner visible on screen.

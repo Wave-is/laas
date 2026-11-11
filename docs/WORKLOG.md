@@ -1,6 +1,18 @@
 # Work log
 
-## 2026-11-11 — Remote Node 80K Context, Multimodal Vision & Qwen Code Dynamic Sync
+## 2026-11-11 — Silent Telegram-Style OTA Updates & Exit Code 5 Elimination
+
+1. **Eliminated Modal UpdateDialog Roadblock (`src/ui/control_center.py`)**:
+   - Replaced modal popup window invocation (`UpdateDialog(self)`) in `_on_sidebar_update_clicked` with direct background download trigger: clicking `📥 Обновить` immediately starts silent background download without any popups, questions, or changelog screens.
+   - Preserved Telegram-style single-button UX: the sidebar button reflects status (`📥 Обновить` -> `⏳ Загрузка {pct}%` -> `🚀 Перезапустить (v{version})`).
+   - One click on `🚀 Перезапустить` silently applies update and restarts Station. Zero popups.
+
+2. **Program Files Direct UAC Elevation & Silent User-Space Updates (`src/app_updates.py`, `station.yaml`)**:
+   - Resolved root cause of update failure (`laas_update.log: Installer finished with exit code 5`): when target directory is in `Program Files`, unprivileged Inno Setup returned `ERROR_ACCESS_DENIED`. Added immediate `-Verb RunAs` elevation check for `Program Files` installations.
+   - Switched `app_update_auto_download: true` by default in code and user config so updates download silently in the background before the user even clicks anything.
+   - Updated and launched live Station installation in `%LOCALAPPDATA%\Programs\Local Agent AI Station` to `v0.2.0-beta.28`.
+
+3. **Remote Node 80K Context, Multimodal Vision & Qwen Code Dynamic Sync (`src/node_models.py`, `src/agents/qwen_code/adapter.py`)**:
 
 1. **Remote Model Discovery & Capabilities Parsing (`src/node_models.py`)**:
    - Implemented extraction of `meta.n_ctx` from remote llama-server / OpenAI-compatible `/v1/models` and `/models` responses (resolving 81920 tokens / 80K).
