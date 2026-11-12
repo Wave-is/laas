@@ -1,5 +1,22 @@
 # Work log
 
+## 2026-11-12 — Qwen Code 80K Context & Vision Verification, Station v0.2.0-beta.29 & Sys Import Fix
+
+1. **Qwen Code Settings State Verification & Synchronization (`C:\Users\iswav\.qwen\settings.json`)**:
+   - Verified that `~/.qwen/settings.json` is completely intact and up-to-date:
+     - `name`: `"[16GB] Qwen 3.8 27B @ Friend A4000 [80K]"`
+     - `contextWindowSize`: `81920`
+     - `modalities.image`: `true`, `capabilities.vision`: `true`, `capabilities.agent`: `true`
+     - `envKey`: `"LOCAL_AGENT_STATION_API_KEY"` with credential `"LOCAL_AGENT_STATION_API_KEY": "local-station"`
+   - Station controller `c.preview_sync('qwen-code')` status confirmed: `IN SYNC` with zero diff.
+   - Identified that `qwen-code-desktop` (PID 2976) had been running continuously since 2026-11-11 19:49:25 without reload, holding the prior session's model name cache in memory until dropdown reselection or window restart.
+
+2. **Module-level `import sys` in GUI (`src/ui/control_center.py`)**:
+   - Added module-level `import sys` to `src/ui/control_center.py` to resolve potential `NameError: name 'sys' is not defined` inside `restore_window()` when bringing window to foreground on Win32.
+
+3. **Live Deployment Status**:
+   - Live Station executable `%LOCALAPPDATA%\Programs\Local Agent AI Station\LocalAgentAIStation.exe` verified at `v0.2.0-beta.29` (PID 9624).
+
 ## 2026-11-11 — Silent Telegram-Style OTA Updates & Exit Code 5 Elimination
 
 1. **Eliminated Modal UpdateDialog Roadblock (`src/ui/control_center.py`)**:

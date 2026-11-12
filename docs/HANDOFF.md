@@ -1,18 +1,18 @@
 # Development handoff
 
-Updated: 2026-11-11. **Silent Telegram-Style OTA Updates & Exit Code 5 Elimination (v0.2.0-beta.28).**
+Updated: 2026-11-12. **Qwen Code 80K Context & Vision Verification (v0.2.0-beta.29).**
 
 ## Текущая работа
-- **Цель**: Бесшовное автообновление по образцу Telegram — без всплывающих окон, со скрытой фоновой загрузкой и перезапуском по одной кнопке в боковом меню; устранение ошибки с кодом 5 при установке в Program Files.
-- **Этап**: Завершено. Убран вызов модального окна `UpdateDialog` при клике на обновление, включена фоновая автозагрузка (`app_update_auto_download: true`), добавлено прямое повышение UAC (`-Verb RunAs`) для Program Files, установлена и запущена актуальная версия `v0.2.0-beta.28`.
-- **Следующий конкретный шаг**: Проверить работу обновленной версии v0.2.0-beta.28 на живом ПК.
-- **Критерий завершения**: Приложение обновлено до v0.2.0-beta.28, работает без всплывающих окон обновления, все 297 тестов пройдены.
+- **Цель**: Корректная синхронизация и сохранение настроек удалённой модели Qwen Code (80K контекст, мультимодальное зрение, `LOCAL_AGENT_STATION_API_KEY`), исключение отката к 64K.
+- **Этап**: Завершено. Проверены `~/.qwen/settings.json` и `c.preview_sync('qwen-code')` (статус `IN SYNC`, расхождений нет). В файле записано имя `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]`, `contextWindowSize: 81920`, `modalities: {image: true}`, `capabilities: {vision: true}`.
+- **Следующий конкретный шаг**: Пользователю достаточно переключить модель в выпадающем списке Qwen Code Desktop или перезапустить окно Qwen Code Desktop для отображения обновлённого имени сессии.
+- **Критерий завершения**: Настройки записаны, файл настроек синхронизирован, Station v0.2.0-beta.29 запущена.
 - **Подтверждённые результаты**:
-  1. В `src/ui/control_center.py` клик по кнопке обновления запускает прямую фоновую загрузку без всплывающего окна `UpdateDialog`.
-  2. В `src/app_updates.py` включена фоновая загрузка по умолчанию (`app_update_auto_download: true`).
-  3. В `src/app_updates.py` добавлена прямая обработка `Program Files` с повышением `-Verb RunAs` для устранения ошибки с кодом 5 (Access Denied).
-  4. Приложение в `%LOCALAPPDATA%\Programs\Local Agent AI Station` обновлено до `v0.2.0-beta.28` и запущено.
-  5. Все 297 тестов пройдены успешно.
+  1. `~/.qwen/settings.json` содержит `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]`, `contextWindowSize: 81920`, `image: true`, `vision: true`.
+  2. `LOCAL_AGENT_STATION_API_KEY: "local-station"` записан в `settings.json` и в системные переменные пользователя.
+  3. `preview_sync('qwen-code')` сообщает `IN SYNC`.
+  4. Запущена Station `v0.2.0-beta.29` (PID 9624), предотвращающая откат к hardcoded-контексту.
+  5. В `src/ui/control_center.py` добавлен `import sys` на уровне модуля.
 
 Current progress:
 - **Startup Progress Banner Orphan Fix (`src/ui/startup_controls.py`)**: Removed duplicate frame creation inside `_build_startup_settings` that previously overwrote `self.startup_banner`, causing `grid_remove()` in `_startup_done` to operate on an un-gridded instance while leaving the active banner visible on screen.
