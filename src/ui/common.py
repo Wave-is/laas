@@ -47,8 +47,12 @@ def apply_window_icon(window):
                 h_big = ctypes.windll.user32.LoadImageW(None, ico_path, 1, 48, 48, 0x0010)
                 h_sm = ctypes.windll.user32.LoadImageW(None, ico_path, 1, 16, 16, 0x0010)
                 apply_window_icon._cached_hicons = (h_big, h_sm)
+                fn = getattr(ctypes.windll.user32, 'SetClassLongPtrW', ctypes.windll.user32.SetClassLongW)
+                fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+                fn.restype = ctypes.c_void_p
+                apply_window_icon._set_class = fn
             hicon_big, hicon_sm = apply_window_icon._cached_hicons
-            set_class = getattr(ctypes.windll.user32, 'SetClassLongPtrW', ctypes.windll.user32.SetClassLongW)
+            set_class = apply_window_icon._set_class
             if hicon_big:
                 ctypes.windll.user32.SendMessageW(root_hwnd, 0x0080, 1, hicon_big)
                 set_class(root_hwnd, -14, hicon_big)
