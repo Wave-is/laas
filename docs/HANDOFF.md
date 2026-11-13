@@ -3,17 +3,20 @@
 Updated: 2026-11-13. **Release v0.2.0-beta.30: Taskbar Feather Icon Elimination & GPU Responsiveness.**
 
 ## Текущая работа
-- **Цель**: Сборка и выпуск новой стабильной версии `v0.2.0-beta.30` со всеми исправлениями (устранение пера Tkinter в панели задач, повышение приоритета потока UI, вынос дискового I/O из потока интерфейса, оптимизация рендеринга трея).
-- **Этап**: Сборка инсталлятора `LocalAgentAIStation-0.2.0-beta.30-Setup-x64.exe` через `build_installer.ps1`.
-- **Следующий конкретный шаг**: Запустить сборку `build_installer.ps1 -EngineDir "D:\AI\QWEN_LOCAL_STACK_2026"`, проверить верификацию и развернуть релиз.
-- **Критерий завершения**: Инсталлятор и бинарники собраны, хеши и BUILD.json зафиксированы, все тесты пройдены, новая версия установлена.
+- **Цель**: Сборка, выпуск и установка стабильной версии `v0.2.0-beta.30` со всеми исправлениями (устранение пера Tkinter в панели задач, повышение приоритета потока UI, вынос дискового I/O из потока интерфейса, оптимизация рендеринга трея).
+- **Этап**: Завершено. Сборка `LocalAgentAIStation-0.2.0-beta.30-Setup-x64.exe` успешно скомпилирована, проверена и установлена на локальный ПК.
+- **Следующий конкретный шаг**: Мониторинг пользовательской работы под нагрузкой и проверка стабильности иконки и интерфейса.
+- **Критерий завершения**: Инсталлятор и бинарники собраны, хеши и BUILD.json зафиксированы, все 297 тестов пройдены, новая версия установлена и запущена (PID 69284).
 - **Подтверждённые результаты**:
-  1. Реализован `apply_window_icon` в `src/ui/common.py`, устанавливающий иконку окна и класса Win32 нативно через Win32 API и `iconphoto(True)` с 64-битными argtypes.
+  1. Реализован `apply_window_icon` в `src/ui/common.py`, устанавливающий иконку окна и класса Win32 нативно через Win32 API (`SendMessageW` WM_SETICON, `SetClassLongPtrW` GCLP_HICON/HICONSM с 64-битными argtypes) и `iconphoto(True)`. Исключено появление синего пера Tkinter при инициализации и при восстановлении из трея.
   2. В `src/ui/update_dialog.py` исправлен битый путь к `assets/app.ico` на `apply_window_icon`.
-  3. `psutil.disk_usage` и метрики системы вынесены из UI-потока `_update_dashboard` в фоновый `_poll`.
+  3. `psutil.disk_usage`, `virtual_memory`, `cpu_percent` вынесены из UI-потока `_update_dashboard` в фоновый воркер `_poll()`.
   4. Удалён дублирующий вызов `_refresh_tray` на каждом тике телеметрии.
   5. UI-поток переведён на `THREAD_PRIORITY_ABOVE_NORMAL` на Windows.
-  6. Версия повышена до `v0.2.0-beta.30`. Все 297 тестов pytest пройдены успешно.
+  6. Отрисовка страниц изолирована (`_update_hardware`, `_refresh_service_cards`, `_update_dashboard` выполняются только для активной страницы).
+  7. Версия повышена до `v0.2.0-beta.30`. Все 297 тестов pytest пройдены успешно.
+  8. Инсталлятор Inno Setup 6.7.3 скомпилирован (`dist/release/LocalAgentAIStation-0.2.0-beta.30-Setup-x64.exe`, 557 МБ).
+  9. Инсталляция развернута в `%LOCALAPPDATA%\Programs\Local Agent AI Station`, `BUILD.json` верифицирован, процесс Station успешно запущен (PID 69284).
 
 Current progress:
 - **Startup Progress Banner Orphan Fix (`src/ui/startup_controls.py`)**: Removed duplicate frame creation inside `_build_startup_settings` that previously overwrote `self.startup_banner`, causing `grid_remove()` in `_startup_done` to operate on an un-gridded instance while leaving the active banner visible on screen.

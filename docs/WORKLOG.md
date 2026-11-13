@@ -1,6 +1,6 @@
 # Work log
 
-## 2026-11-13 — Taskbar Feather Icon Elimination & GPU-Load UI Responsiveness
+## 2026-11-13 — Release v0.2.0-beta.30: Taskbar Feather Icon Elimination, High GPU-Load UI Responsiveness & Deployment
 
 1. **Tkinter Blue Feather Taskbar Icon Elimination (`src/ui/common.py`, `src/ui/control_center.py`, `src/ui/service_controls.py`, `src/ui/gpu_confirmation.py`, `src/ui/update_dialog.py`)**:
    - Identified root cause of the "strange favicon" (the classic Tkinter blue feather icon):
@@ -20,6 +20,14 @@
    - Removed duplicate call to `_refresh_tray()` that was executing double PIL rendering and double Win32 `Shell_NotifyIconW` updates on every telemetry tick.
    - Guarded canvas/widget redraws: `_update_hardware`, `_refresh_service_cards`, and `_update_dashboard` now execute only for the currently active visible page rather than recalculating hidden pages.
    - All 297 pytest tests passed.
+
+3. **Release Build & Local Deployment (`v0.2.0-beta.30`)**:
+   - Version bumped to `0.2.0-beta.30` (`src/version.py`).
+   - PyInstaller & Inno Setup 6.7.3 compiled release package `dist/release/LocalAgentAIStation-0.2.0-beta.30-Setup-x64.exe` (557 MB) with bundled llama-swap and llama.cpp runtime.
+   - Verified 10 compiled helper protocol tests passed.
+   - Executed silent installation to `%LOCALAPPDATA%\Programs\Local Agent AI Station`.
+   - Verified installed `BUILD.json` matches commit `28f2805ac90faaeeca33dfa74817430143fe1d81` and SHA256 `32e51295eb429e56123b8673152a2bd1706c6f89bee9450411d40c10778850e7`.
+   - Station process restarted and verified live (PID 69284).
 
 ## 2026-11-12 — Qwen Code 80K Context & Vision Verification, Station v0.2.0-beta.29 & Sys Import Fix
 
