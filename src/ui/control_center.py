@@ -42,7 +42,7 @@ from .pages.maintenance import MaintenancePage
 from .pages.watchdog import WatchdogSection
 from .pages.wizard import FirstRunWizard
 
-from .common import BG, PANEL, EDGE, TEXT, MUTED, ACCENT, WARNING, number
+from .common import BG, PANEL, EDGE, TEXT, MUTED, ACCENT, WARNING, number, apply_window_icon
 
 
 def result_message(value):
@@ -122,6 +122,17 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         self.geometry('1180x790')
         self.minsize(1080, 680)
         self.configure(fg_color=BG)
+        if sys.platform == 'win32':
+            try:
+                import ctypes
+                kernel32 = ctypes.windll.kernel32
+                kernel32.GetCurrentThread.restype = ctypes.c_void_p
+                kernel32.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                # THREAD_PRIORITY_ABOVE_NORMAL = 1 protects UI responsiveness from compute saturation
+                kernel32.SetThreadPriority(kernel32.GetCurrentThread(), 1)
+            except Exception:
+                pass
+        self._set_window_icon()
         self.events = queue.Queue(maxsize=30)
         self.stop_event = threading.Event()
         self.controller = StationController()
@@ -170,7 +181,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         self._ensure_page_built('station')
         self.show_page('station')
         self.protocol('WM_DELETE_WINDOW', self.hide_to_tray)
-        self.after(250, self._set_window_icon)
+        self.after(50, self._set_window_icon)
         self.after(100, self._drain_events)
         self.worker(self.controller.discover_agents, self._agents_discovered)
         threading.Thread(target=self._poll, daemon=True).start()
@@ -331,8 +342,14 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         self.current_page_name = name
         if name == 'startup':
             self._refresh_startup_choices()
-        if name == 'settings':
+        elif name == 'settings':
             self._refresh_helper_status()
+        elif name == 'station' and hasattr(self, 'topology') and self.topology:
+            self._update_dashboard(self.topology, self.backend_online, list(getattr(self, 'ready_model_ids', [])))
+        elif name == 'hardware' and hasattr(self, 'topology') and self.topology:
+            self._update_hardware(self.topology)
+        elif name == 'services' and hasattr(self, 'service_states') and self.service_states:
+            self._refresh_service_cards(self.service_states)
         if name in self.page_show_hooks:
             self.page_show_hooks[name]()
         for page in self.pages.values():
@@ -343,12 +360,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             button.configure(fg_color=EDGE if label == name else 'transparent', text_color=ACCENT if label == name else TEXT)
 
     def _set_window_icon(self):
-        try:
-            self.iconbitmap(str(resource_path('assets/brand/station.ico')))
-        except tk.TclError:
-            from PIL import ImageTk
-            self.window_icon = ImageTk.PhotoImage(mark_image(64))
-            self.iconphoto(True, self.window_icon)
+        apply_window_icon(self)
 
     def card(self, parent, title, description=''):
         frame = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=12, border_color=EDGE, border_width=1)
@@ -979,7 +991,33 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                     processes = self.controller.running_executables()
                     frontend_running = {id: self.controller.frontend_status(id, processes)
                                         for id in list(self.controller.frontends)}
-                    self.events.put(('telemetry', (top, backend, running, service_states, frontend_running, backend_info), None))
+                    sys_metrics = None
+                    try:
+                        import psutil
+                        drive = str(data_dir().drive or 'C:')
+                        if not drive.endswith('\\'):
+                            drive += '\\'
+                        disk = psutil.disk_usage(drive)
+                        mem = psutil.virtual_memory()
+                        cpu_pct = psutil.cpu_percent(interval=None)
+                        cores = psutil.cpu_count(logical=True) or 0
+                        info = backend_info or {}
+                        lan = info.get('lan_urls', [])
+                        net_str = lan[0].removeprefix('http://').removesuffix('/v1') if lan else (info.get('listen') or '127.0.0.1:9292')
+                        sys_metrics = {
+                            'cpu_pct': int(cpu_pct),
+                            'cores': cores,
+                            'mem_used_gb': mem.used / (1024**3),
+                            'mem_total_gb': mem.total / (1024**3),
+                            'mem_pct': int(mem.percent),
+                            'disk_free_gb': int(disk.free / (1024**3)),
+                            'disk_pct': int(disk.percent),
+                            'drive_name': drive.rstrip('\\'),
+                            'net_str': net_str,
+                        }
+                    except Exception:
+                        pass
+                    self.events.put(('telemetry', (top, backend, running, service_states, frontend_running, backend_info, sys_metrics), None))
                 for hook in list(self.poll_hooks):
                     try:
                         hook(top, backend_info, running)
@@ -1004,6 +1042,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             self.deiconify()
         except Exception:
             pass
+
+        apply_window_icon(self)
 
         if sys.platform == 'win32':
             try:
@@ -1080,10 +1120,11 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             if not self.stop_event.is_set():
                 self.after(100, self._drain_events)
 
-    def _update_telemetry(self, top, backend, running, service_states, frontend_running=None, backend_info=None):
+    def _update_telemetry(self, top, backend, running, service_states, frontend_running=None, backend_info=None, sys_metrics=None):
         self.topology = top
         self.backend_online = backend
         self.backend_info = backend_info
+        self.service_states = service_states
         self.frontend_states = frontend_running or {}
         self.frontend_running = {id: state['running'] for id, state in self.frontend_states.items()}
         self._refresh_agent_launch_states()
@@ -1113,20 +1154,18 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         if self.state() in ('withdrawn', 'iconic') or not self.winfo_viewable():
             return
 
-        self._update_hardware(top)
+        active = getattr(self, 'current_page_name', 'station')
+        if active == 'hardware':
+            self._update_hardware(top)
+        elif active == 'services':
+            self._refresh_service_cards(service_states)
+        elif active == 'station':
+            self._update_dashboard(top, backend, running, sys_metrics)
+
+        self._update_server_card(backend_info)
         self.combination_label.configure(text=(tr('Модель запущена: {url}, id: {ids}', url=model_server.api_url(), ids=', '.join(running)) if running else
             tr('Сервер моделей работает ({url}), модель не загружена. Выберите модель и нажмите «Загрузить модель».', url=model_server.api_url()) if backend else
             tr('Выберите модель и нажмите «Загрузить модель».')))
-        self._update_server_card(backend_info)
-        self._update_dashboard(top, backend, running)
-        self._refresh_service_cards(service_states)
-        signature = tuple((d.uuid, d.driver_mode) for d in top.devices)
-        changed = signature != self.tray_signature
-        if changed:
-            self._update_tray_sources()
-            self.tray_signature = signature
-        self._preview_tray_preferences()
-        self._refresh_tray(rebuild=changed)
 
     def _update_server_card(self, info):
         if info and hasattr(self, 'dashboard_server_label'):
@@ -1150,7 +1189,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             lines.append(tr('Загружается модель: {models}', models=', '.join(info['loading'])))
         self.server_detail_label.configure(text='\n'.join(lines))
 
-    def _update_dashboard(self, top, backend, running):
+    def _update_dashboard(self, top, backend, running, sys_metrics=None):
         value, detail = self.dashboard_stats['backend']
         info = self.backend_info or {}
         value.configure(text=(tr('Работает') if info.get('owned') else tr('Работает (не Station)')) if backend else tr('Остановлен'),
@@ -1214,37 +1253,16 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             bar.configure(progress_color=ACCENT if known else EDGE)
             bar.set(max(0, min(1, d.vram_used_mib/d.vram_total_mib)) if known else 0)
 
-        # System resources metrics update
-        if hasattr(self, 'sys_cpu_val'):
+        # System resources metrics update (pre-collected in background thread to avoid UI lag)
+        if hasattr(self, 'sys_cpu_val') and sys_metrics:
             try:
-                import psutil
-                cpu_pct = psutil.cpu_percent(interval=None)
-                cores = psutil.cpu_count(logical=True) or 0
-                self.sys_cpu_val.configure(text=tr('{pct}% ({cores} ядер)', pct=int(cpu_pct), cores=cores))
-                self.sys_cpu_bar.set(max(0.0, min(1.0, cpu_pct / 100.0)))
-
-                mem = psutil.virtual_memory()
-                used_gb = mem.used / (1024**3)
-                total_gb = mem.total / (1024**3)
-                self.sys_ram_val.configure(text=tr('{used} / {total} ГБ ({pct}%)', used=f'{used_gb:.1f}', total=f'{total_gb:.1f}', pct=int(mem.percent)))
-                self.sys_ram_bar.set(max(0.0, min(1.0, mem.percent / 100.0)))
-
-                drive = str(data_dir().drive or 'C:')
-                if not drive.endswith('\\'):
-                    drive += '\\'
-                disk = psutil.disk_usage(drive)
-                free_gb = disk.free / (1024**3)
-                drive_name = drive.rstrip('\\')
-                self.sys_disk_val.configure(text=tr('{drive} {free} ГБ свободно', drive=drive_name, free=int(free_gb)))
-                self.sys_disk_bar.set(max(0.0, min(1.0, disk.percent / 100.0)))
-
-                info = self.backend_info or {}
-                lan = info.get('lan_urls', [])
-                if lan:
-                    net_str = lan[0].removeprefix('http://').removesuffix('/v1')
-                else:
-                    net_str = info.get('listen') or '127.0.0.1:9292'
-                self.sys_net_val.configure(text=net_str)
+                self.sys_cpu_val.configure(text=tr('{pct}% ({cores} ядер)', pct=sys_metrics['cpu_pct'], cores=sys_metrics['cores']))
+                self.sys_cpu_bar.set(max(0.0, min(1.0, sys_metrics['cpu_pct'] / 100.0)))
+                self.sys_ram_val.configure(text=tr('{used} / {total} ГБ ({pct}%)', used=f"{sys_metrics['mem_used_gb']:.1f}", total=f"{sys_metrics['mem_total_gb']:.1f}", pct=sys_metrics['mem_pct']))
+                self.sys_ram_bar.set(max(0.0, min(1.0, sys_metrics['mem_pct'] / 100.0)))
+                self.sys_disk_val.configure(text=tr('{drive} {free} ГБ свободно', drive=sys_metrics['drive_name'], free=sys_metrics['disk_free_gb']))
+                self.sys_disk_bar.set(max(0.0, min(1.0, sys_metrics['disk_pct'] / 100.0)))
+                self.sys_net_val.configure(text=sys_metrics['net_str'])
             except Exception:
                 pass
 

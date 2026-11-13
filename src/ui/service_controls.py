@@ -10,29 +10,28 @@ from ..service_profiles import KINDS, LOCATIONS, kind_label, location_label, pro
 from ..i18n import current_language, tr
 from ..supervisor import supervisor
 
+from .common import apply_window_icon
+
 BG, PANEL, EDGE, MUTED, ACCENT = '#10161e', '#18222e', '#28394a', '#91a2b4', '#56d6b1'
 ACTION_LABELS = {'start': tr('Запустить'), 'stop': tr('Остановить'), 'check': tr('Проверить'),
     'open': tr('Открыть адрес ↗'), 'copy': tr('Скопировать адрес'), 'edit': tr('Настроить'), 'log': tr('Журнал')}
 
 
 def window_icon(window):
-    if window.winfo_exists():
-        try:
-            window.iconbitmap(str(resource_path('assets/brand/station.ico')))
-        except tk.TclError:
-            pass
+    apply_window_icon(window)
 
 
 class ServiceEditor(ctk.CTkToplevel):
     def __init__(self, parent, original, on_save, on_remove=None):
         super().__init__(parent)
+        apply_window_icon(self)
         self.original, self.on_save, self.on_remove = original, on_save, on_remove
         self.title(tr('Настройка сервиса') if original else tr('Добавить сервис'))
         self.geometry('760x740')
         self.minsize(690, 580)
         self.configure(fg_color=BG)
         self.transient(parent)
-        self.after(250, lambda: window_icon(self))
+        self.after(50, lambda: apply_window_icon(self))
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         ctk.CTkLabel(self, text=self.title(), font=('Segoe UI', 24, 'bold'), anchor='w').grid(
@@ -274,10 +273,11 @@ class ServiceControls:
 
     def _service_guide(self):
         window = ctk.CTkToplevel(self)
+        apply_window_icon(window)
         window.title(tr('Сервисы: подключение и примеры'))
         window.geometry('820x650')
         window.transient(self)
-        window.after(250, lambda: window_icon(window))
+        window.after(50, lambda: apply_window_icon(window))
         text = ctk.CTkTextbox(window, font=('Segoe UI', 15), wrap='word')
         text.pack(fill='both', expand=True, padx=20, pady=20)
         guide = resource_path({'en': 'docs/SERVICES_GUIDE_EN.md', 'uk': 'docs/SERVICES_GUIDE_UK.md'}.get(

@@ -1,5 +1,26 @@
 # Work log
 
+## 2026-11-13 — Taskbar Feather Icon Elimination & GPU-Load UI Responsiveness
+
+1. **Tkinter Blue Feather Taskbar Icon Elimination (`src/ui/common.py`, `src/ui/control_center.py`, `src/ui/service_controls.py`, `src/ui/gpu_confirmation.py`, `src/ui/update_dialog.py`)**:
+   - Identified root cause of the "strange favicon" (the classic Tkinter blue feather icon):
+     - Window icons were previously applied via delayed `after(250)` timers, leaving windows with the default Tk feather during initialization.
+     - When minimizing to tray (`withdraw()`) and restoring (`deiconify()`), Tkinter on Windows unmaps and remaps the Win32 HWND, losing the `iconbitmap` handle and reverting the taskbar icon to `GetClassLongPtr(hwnd, GCLP_HICON)` (the Tk library default feather).
+     - Child dialogs like `UpdateDialog` referenced a non-existent path `assets/app.ico` rather than `assets/brand/station.ico`, never applying any icon.
+   - Built unified `apply_window_icon(window)` helper in `src/ui/common.py`:
+     - Sets Tkinter `iconbitmap` and `iconphoto(True, PhotoImage)` (propagating default icons to all child Toplevels).
+     - Directly calls Win32 `LoadImageW` (16x16 and 48x48) and dispatches `SendMessageW(root_hwnd, WM_SETICON, 0/1, hicon)` to guarantee taskbar and titlebar icon binding.
+     - Sets `SetClassLongPtrW(root_hwnd, GCLP_HICON, hicon)` and `SetClassLongPtrW(root_hwnd, GCLP_HICONSM, hicon)` so DWM and Windows Shell never fall back to Tk's default class feather.
+     - Enforces `SetCurrentProcessExplicitAppUserModelID('LocalAgent.AIStation.3')`.
+     - Invoked immediately upon window creation and in `restore_window()` on deiconify.
+
+2. **High GPU-Load UI Responsiveness (`src/ui/control_center.py`)**:
+   - Offloaded blocking OS metrics queries (`psutil.disk_usage`, `virtual_memory`, `cpu_percent`) from the main Tkinter UI thread into the background `_poll()` worker thread. System metrics are now passed pre-calculated inside the telemetry tuple, eliminating UI thread disk I/O stalls during model paging and compute.
+   - Elevated GUI main thread priority to `THREAD_PRIORITY_ABOVE_NORMAL` (1) on Windows via `SetThreadPriority` to ensure Windows scheduler processes UI events and window redraws ahead of GPU compute saturation.
+   - Removed duplicate call to `_refresh_tray()` that was executing double PIL rendering and double Win32 `Shell_NotifyIconW` updates on every telemetry tick.
+   - Guarded canvas/widget redraws: `_update_hardware`, `_refresh_service_cards`, and `_update_dashboard` now execute only for the currently active visible page rather than recalculating hidden pages.
+   - All 297 pytest tests passed.
+
 ## 2026-11-12 — Qwen Code 80K Context & Vision Verification, Station v0.2.0-beta.29 & Sys Import Fix
 
 1. **Qwen Code Settings State Verification & Synchronization (`C:\Users\iswav\.qwen\settings.json`)**:

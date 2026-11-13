@@ -8,7 +8,7 @@ import customtkinter as ctk
 from ..i18n import tr
 from ..paths import APP_NAME, VERSION, resource_path
 from ..app_updates import update_manager, UpdateState
-from .common import BG, PANEL, EDGE, TEXT, MUTED, ACCENT, WARNING
+from .common import BG, PANEL, EDGE, TEXT, MUTED, ACCENT, WARNING, apply_window_icon
 
 log = logging.getLogger(__name__)
 
@@ -17,6 +17,7 @@ class UpdateDialog(ctk.CTkToplevel):
     def __init__(self, parent):
         super().__init__(parent)
         self.parent = parent
+        apply_window_icon(self)
         self.title(tr('Обновление Station'))
         self.geometry('640x540')
         self.minsize(580, 480)
@@ -24,7 +25,7 @@ class UpdateDialog(ctk.CTkToplevel):
         self.transient(parent)
         self.protocol('WM_DELETE_WINDOW', self._on_close)
         self.bind('<Escape>', lambda e: self._on_close())
-        self.after(200, self._set_icon)
+        self.after(50, self._set_icon)
 
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(3, weight=1)
@@ -83,12 +84,7 @@ class UpdateDialog(ctk.CTkToplevel):
         self.grab_set()
 
     def _set_icon(self):
-        try:
-            icon_path = resource_path('assets/app.ico')
-            if icon_path.is_file():
-                self.iconbitmap(str(icon_path))
-        except Exception:
-            pass
+        apply_window_icon(self)
 
     def _on_update_event(self, state, data):
         try:

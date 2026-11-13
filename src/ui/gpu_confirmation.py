@@ -3,6 +3,7 @@ import logging
 import tkinter as tk
 from tkinter import messagebox
 import customtkinter as ctk
+from .common import apply_window_icon
 from ..config import config
 from ..gpu_modes import gpu_mode_manager
 from ..i18n import tr
@@ -42,7 +43,8 @@ class GpuConfirmDialog(ctk.CTkToplevel):
         self.transient(parent)
         self.protocol('WM_DELETE_WINDOW', self.destroy)
         self.bind('<Escape>', lambda event: self.destroy())
-        self.after(250, self._set_icon)
+        apply_window_icon(self)
+        self.after(50, self._set_icon)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)
         ctk.CTkLabel(self, text=tr('Переключить режимы GPU?'), font=('Segoe UI', 23, 'bold'),
@@ -81,11 +83,7 @@ class GpuConfirmDialog(ctk.CTkToplevel):
         self.focus_set()
 
     def _set_icon(self):
-        if self.winfo_exists():
-            try:
-                self.iconbitmap(str(resource_path('assets/brand/station.ico')))
-            except tk.TclError:
-                pass
+        apply_window_icon(self)
 
     def _confirm(self):
         try:

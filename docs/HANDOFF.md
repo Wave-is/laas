@@ -1,18 +1,19 @@
 # Development handoff
 
-Updated: 2026-11-12. **Qwen Code 80K Context & Vision Verification (v0.2.0-beta.29).**
+Updated: 2026-11-13. **Taskbar Feather Icon Elimination & High GPU-Load UI Responsiveness.**
 
 ## Текущая работа
-- **Цель**: Корректная синхронизация и сохранение настроек удалённой модели Qwen Code (80K контекст, мультимодальное зрение, `LOCAL_AGENT_STATION_API_KEY`), исключение отката к 64K.
-- **Этап**: Завершено. Проверены `~/.qwen/settings.json` и `c.preview_sync('qwen-code')` (статус `IN SYNC`, расхождений нет). В файле записано имя `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]`, `contextWindowSize: 81920`, `modalities: {image: true}`, `capabilities: {vision: true}`.
-- **Следующий конкретный шаг**: Пользователю достаточно переключить модель в выпадающем списке Qwen Code Desktop или перезапустить окно Qwen Code Desktop для отображения обновлённого имени сессии.
-- **Критерий завершения**: Настройки записаны, файл настроек синхронизирован, Station v0.2.0-beta.29 запущена.
+- **Цель**: Полное устранение сброса иконки приложения в панели задач Windows на стандартное перо Tkinter (blue feather icon) при сворачивании/восстановлении и устранение подвисаний интерфейса при высокой нагрузке на GPU.
+- **Этап**: Завершено. Реализована функция `apply_window_icon` (Win32 WM_SETICON + SetClassLongPtrW + iconphoto(True) + AppUserModelID), вызываемая немедленно при создании окон и при выходе из трея; вынесены `psutil` и `disk_usage` в фоновый опрос; исключён повторный вызов `_refresh_tray`; ограничена перерисовка скрытых страниц; повышен приоритет UI-потока до `THREAD_PRIORITY_ABOVE_NORMAL`. Все 297 тестов пройдены.
+- **Следующий конкретный шаг**: Собрать и развернуть инсталлятор с обновлениями или протестировать запуск на живой машине.
+- **Критерий завершения**: Иконка окна и панели задач всегда остаётся фирменной Station и никогда не сбрасывается на перо Tkinter при восстановлении из трея/сворачивании; интерфейс плавно откликается под нагрузкой; все 297 тестов пройдены.
 - **Подтверждённые результаты**:
-  1. `~/.qwen/settings.json` содержит `[16GB] Qwen 3.8 27B @ Friend A4000 [80K]`, `contextWindowSize: 81920`, `image: true`, `vision: true`.
-  2. `LOCAL_AGENT_STATION_API_KEY: "local-station"` записан в `settings.json` и в системные переменные пользователя.
-  3. `preview_sync('qwen-code')` сообщает `IN SYNC`.
-  4. Запущена Station `v0.2.0-beta.29` (PID 9624), предотвращающая откат к hardcoded-контексту.
-  5. В `src/ui/control_center.py` добавлен `import sys` на уровне модуля.
+  1. Реализован `apply_window_icon` в `src/ui/common.py`, устанавливающий иконку окна и класса Win32 нативно через Win32 API и `iconphoto(True)`.
+  2. В `src/ui/update_dialog.py` исправлен битый путь к `assets/app.ico` на `apply_window_icon`.
+  3. `psutil.disk_usage` и метрики системы вынесены из UI-потока `_update_dashboard` в фоновый `_poll`.
+  4. Удалён дублирующий вызов `_refresh_tray` на каждом тике телеметрии.
+  5. UI-поток переведён на `THREAD_PRIORITY_ABOVE_NORMAL` на Windows.
+  6. Все 297 тестов pytest пройдены успешно за 71.64s.
 
 Current progress:
 - **Startup Progress Banner Orphan Fix (`src/ui/startup_controls.py`)**: Removed duplicate frame creation inside `_build_startup_settings` that previously overwrote `self.startup_banner`, causing `grid_remove()` in `_startup_done` to operate on an un-gridded instance while leaving the active banner visible on screen.
