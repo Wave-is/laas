@@ -35,13 +35,14 @@ class StationInstance:
         if sys.platform == 'win32':
             try:
                 import ctypes
-                handle = ctypes.windll.kernel32.CreateMutexW(None, False, self.mutex_name)
-                last_err = ctypes.windll.kernel32.GetLastError()
+                kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+                handle = kernel.CreateMutexW(None, False, self.mutex_name)
+                last_err = ctypes.get_last_error()
                 if last_err in (ERROR_ALREADY_EXISTS, ERROR_ACCESS_DENIED) or not handle:
                     # Another instance is already running (or exists with elevated security descriptor).
                     # Signal it to show window and exit this duplicate process cleanly.
                     if handle:
-                        ctypes.windll.kernel32.CloseHandle(handle)
+                        kernel.CloseHandle(handle)
                     self._signal_existing()
                     return False
                 self.mutex_handle = handle
@@ -55,23 +56,46 @@ class StationInstance:
             server.bind(('127.0.0.1', self.port))
             server.listen(5)
         except OSError:
-            server.close()
-            # If socket bind fails, try to notify existing instance and exit cleanly
-            self._signal_existing()
             if self.mutex_handle:
-                import ctypes
-                ctypes.windll.kernel32.CloseHandle(self.mutex_handle)
-                self.mutex_handle = None
-            return False
+                # We hold the Win32 named mutex; fall back to an OS-assigned port if the hashed port is OS-reserved.
+                try:
+                    server.bind(('127.0.0.1', 0))
+                    server.listen(5)
+                    self.port = server.getsockname()[1]
+                except OSError:
+                    server.close()
+                    import ctypes
+                    ctypes.windll.kernel32.CloseHandle(self.mutex_handle)
+                    self.mutex_handle = None
+                    return False
+            else:
+                server.close()
+                # If socket bind fails, try to notify existing instance and exit cleanly
+                self._signal_existing()
+                return False
 
         self.server = server
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            (self.directory / '.instance_port').write_text(str(self.port), encoding='ascii')
+        except OSError:
+            pass
         self._start_accept_loop()
         return True
 
     def _signal_existing(self):
         """Send SHOW command to the running primary instance."""
+        port = self.port
         try:
-            with socket.create_connection(('127.0.0.1', self.port), timeout=2.0) as peer:
+            port_file = self.directory / '.instance_port'
+            if port_file.is_file():
+                raw = port_file.read_text(encoding='ascii').strip()
+                if raw.isdigit():
+                    port = int(raw)
+        except OSError:
+            pass
+        try:
+            with socket.create_connection(('127.0.0.1', port), timeout=2.0) as peer:
                 peer.sendall(b'SHOW\n')
                 resp = peer.recv(64)
                 if resp == b'LOCAL_AGENT_AI_STATION\n':
@@ -125,3 +149,9 @@ class StationInstance:
             except Exception:
                 pass
             self.mutex_handle = None
+        try:
+            port_file = self.directory / '.instance_port'
+            if port_file.is_file():
+                port_file.unlink()
+        except OSError:
+            pass

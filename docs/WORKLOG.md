@@ -1,5 +1,20 @@
 # Work log
 
+## 2026-12-05 — Release v0.2.0-beta.31: Agent-Accessible Per-GPU TCC/WDDM Switching
+
+1. **Per-GPU TCC/WDDM Switching & Status API (`src/gpu_modes.py`, `main.pyw`)**:
+   - Added `gpu_status()`, `_resolve_nvidia_devices()`, `_validate_target_mode()`, `_execute_plan()`, and `set_gpu_mode(target_mode, gpu_selector=None, check_agents=False)` to `ProfileExecutionManager`.
+   - Allows switching a specific NVIDIA GPU (by index, UUID, name substring, or `all`) into `TCC` and back to `WDDM` without blocking on running agents, while preserving display-active and `tcc_supported` safety checks and stopping owned `llama-swap` before switching.
+   - Added CLI flags in `main.pyw`: `--gpu-status`, `--gpu-mode <TCC|WDDM>`, `--gpu <index|uuid|name|all>`, and `--gpu-profile <id>`, plus `_attach_console_if_needed()` on Windows so the windowed PyInstaller EXE prints JSON directly to an attached parent console or `--output`.
+
+2. **Agent Skill Distribution & Helper Service Install Fix (`src/skill_distributor.py`, `src/services/gpu_mode_client.py`)**:
+   - Added `laas-gpu-mode` skill (`SKILL.md`, `config.json`, `scripts/gpu_mode.py`) to `KnowledgeDistributor.deploy_gpu_mode_skill()` and `deploy()` for Qwen Code, Antigravity, OpenClaw, and Hermes.
+   - Fixed `GpuModeServiceClient.install_service()` so per-user Station installs in `%LOCALAPPDATA%` pass `%ProgramFiles%\Local Agent AI Station\GpuHelper` to `install_helper.ps1`, satisfying its Program Files security check.
+
+3. **Single-Instance Port Fallback & Localization (`src/instance.py`, `locales/en/tray_gpu.json`, `locales/uk/tray_gpu.json`)**:
+   - Added OS-assigned port fallback (`.instance_port`) in `StationInstance.acquire()` when the Win32 named mutex is acquired but the deterministic port is reserved by Windows.
+   - Added EN/UK translations for all new GPU switching messages; all 302 pytest tests passed.
+
 ## 2026-11-13 — Release v0.2.0-beta.30: Taskbar Feather Icon Elimination, High GPU-Load UI Responsiveness & Deployment
 
 1. **Tkinter Blue Feather Taskbar Icon Elimination (`src/ui/common.py`, `src/ui/control_center.py`, `src/ui/service_controls.py`, `src/ui/gpu_confirmation.py`, `src/ui/update_dialog.py`)**:

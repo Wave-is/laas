@@ -123,7 +123,160 @@ class ProfileExecutionManager:
                 'current_mode': d.driver_mode, 'pending_mode': d.pending_driver_mode, 'target_mode': target})
         return {'Plan': plan, 'Warnings': warnings, 'Profile': profile.id,
             'ProfileName': profile.name, 'Changes': changes}
-    def apply_gpu_profile_only(self, gpu_profile_id, suppress_model_handling=False, expected_plan=None):
+
+    def gpu_status(self, topology=None):
+        """Return structured GPU driver mode and helper status for CLI/agent callers."""
+        top = topology or self.get_current_topology()
+        return {
+            'Success': not bool(top.discovery_error),
+            'HardwareMode': self.detect_hardware_mode(top),
+            'ActiveGpuProfile': config.get('active_gpu_profile'),
+            'HelperServiceInstalled': gpu_service_client.is_service_installed(),
+            'HelperServiceRunning': gpu_service_client.is_service_running(),
+            'DiscoveryError': top.discovery_error,
+            'Devices': [
+                {
+                    'index': d.index,
+                    'name': d.name,
+                    'uuid': d.uuid,
+                    'vendor': d.vendor,
+                    'driver_mode': d.driver_mode,
+                    'pending_driver_mode': d.pending_driver_mode,
+                    'display_active': d.display_active,
+                    'tcc_supported': d.tcc_supported,
+                    'vram_total_mib': d.vram_total_mib,
+                    'vram_free_mib': d.vram_free_mib,
+                }
+                for d in top.devices
+            ],
+        }
+
+    def _resolve_nvidia_devices(self, top, gpu_selector=None):
+        nvidia = sorted((d for d in top.devices if d.vendor == 'NVIDIA'), key=lambda d: d.index)
+        if not nvidia:
+            raise ValueError(tr('Видеокарты NVIDIA не обнаружены'))
+        if gpu_selector is None or not str(gpu_selector).strip():
+            if len(nvidia) == 1:
+                return [nvidia[0]]
+            available = ', '.join(f'{d.index}: {d.name} ({d.uuid}, {d.driver_mode})' for d in nvidia)
+            raise ValueError(tr('Найдено несколько GPU NVIDIA. Укажите --gpu <индекс или UUID>. Доступны: {gpus}', gpus=available))
+        sel = str(gpu_selector).strip()
+        if sel.lower() == 'all':
+            return nvidia
+        if sel.isdigit():
+            idx = int(sel)
+            matches = [d for d in nvidia if d.index == idx]
+            if matches:
+                return matches
+        exact_uuid = [d for d in nvidia if d.uuid.lower() == sel.lower()]
+        if exact_uuid:
+            return exact_uuid
+        by_name = [d for d in nvidia if sel.lower() in d.name.lower()]
+        if len(by_name) == 1:
+            return by_name
+        if len(by_name) > 1:
+            raise ValueError(tr('Несколько GPU соответствуют «{gpu}»; укажите индекс или UUID.', gpu=gpu_selector))
+        raise ValueError(tr('GPU «{gpu}» не найдена', gpu=gpu_selector))
+
+    def _validate_target_mode(self, device, target, strict=True):
+        warnings = []
+        if target == 'TCC' and device.tcc_supported is False:
+            if strict:
+                raise ValueError(tr('{gpu}: режим TCC не поддерживается', gpu=device.name))
+            warnings.append(tr('{gpu}: TCC не поддерживается, режим оставлен без изменений', gpu=device.name))
+            return False, warnings
+        if target == 'TCC' and device.tcc_supported is None:
+            warnings.append(tr('{gpu}: поддержка TCC неизвестна; результат должен подтвердить драйвер', gpu=device.name))
+        if target == 'TCC' and device.display_active is not False:
+            raise ValueError(tr('{gpu}: переключение в TCC заблокировано — дисплей активен или его состояние неизвестно. Отключите мониторы от этой карты и подключите их к GPU, остающейся в WDDM.', gpu=device.name))
+        return True, warnings
+
+    def _execute_plan(self, plan, top, changes, gpu_profile_id=None):
+        use_service = gpu_service_client.is_service_running()
+        if pm.is_llama_swap_running():
+            stopped = pm.stop_llama_swap()
+            if not stopped['Success']:
+                return {'Success': False, 'Message': tr('{reason} Затем повторите переключение GPU.', reason=stopped['Message'])}
+        config.update({'active_model_profile': 'none', 'active_preset': None})
+        self.rollback_plan = [{'gpu_stable_id': p['gpu_stable_id'], 'target_mode': top.get_device_by_uuid(p['gpu_stable_id']).driver_mode} for p in plan]
+        self.state = 'SWITCHING'
+        self.log('Applying ' + str(plan))
+        if use_service:
+            response = gpu_service_client.apply_driver_mode_plan(plan, timeout_ms=45000+15000*len(plan))
+        else:
+            # No service: one UAC prompt for this switch only.
+            from .services.elevated_switch import apply_plan_elevated
+            self.log('GPU helper service is not running; using a one-time elevated switch')
+            response = apply_plan_elevated(plan, timeout_ms=60000+15000*len(plan))
+        hardware.reinit()
+        verified = topology_engine.discover_live(force=True)
+        if response.get('RebootRequired'):
+            response['Message'] = tr('Драйвер применит новые режимы только после перезагрузки Windows.')
+        if response.get('Success'):
+            for entry in plan:
+                device = verified.get_device_by_uuid(entry['gpu_stable_id'])
+                if device is None or device.driver_mode != entry['target_mode'] or device.pending_driver_mode != entry['target_mode']:
+                    response = {'Success': False, 'Message': tr('Драйвер не подтвердил новый режим для {gpu}: ожидался {mode}.',
+                        gpu=device.name if device else entry['gpu_stable_id'], mode=entry['target_mode'])}
+                    break
+        if response.get('Success'):
+            matched_profile = gpu_profile_id or self.current_quick_mode(verified)
+            if matched_profile:
+                config.set('active_gpu_profile', matched_profile)
+            change_text = ', '.join(f'GPU {c["index"]} → {c["target_mode"]}' for c in changes)
+            message = tr('Режимы GPU переключены и проверены: {changes}. Модель выгружена — загрузите её заново, когда будете готовы.', changes=change_text)
+            response['Message'] = message if use_service else tr('(без службы, с подтверждением прав) {message}', message=message)
+        self.log(response.get('Message', str(response)))
+        response['RollbackPlan'] = self.rollback_plan
+        response['Devices'] = self.gpu_status(verified)['Devices']
+        return response
+
+    def set_gpu_mode(self, target_mode, gpu_selector=None, check_agents=False):
+        """Switch one GPU (by index/UUID/name) or 'all' NVIDIA GPUs to TCC or WDDM."""
+        with self._lock:
+            try:
+                target = str(target_mode or '').strip().upper()
+                if target not in ('TCC', 'WDDM'):
+                    return {'Success': False, 'Message': tr('Недопустимый режим GPU: {mode}. Ожидается TCC или WDDM.', mode=target_mode)}
+                top = self.get_current_topology()
+                if top.discovery_error:
+                    return {'Success': False, 'Message': tr('Опрос оборудования не завершён: {error}', error=top.discovery_error)}
+                devices = self._resolve_nvidia_devices(top, gpu_selector)
+                if check_agents and any(supervisor.status(k)['running'] for k in supervisor.records if k.startswith(('agent:', 'frontend:'))):
+                    return {'Success': False, 'Message': tr('Перед переключением GPU завершите и закройте агентов, запущенных из Station.')}
+                plan, warnings, changes = [], [], []
+                for d in devices:
+                    if d.driver_mode == target and d.pending_driver_mode in (target, 'UNKNOWN'):
+                        continue
+                    ok, dev_warnings = self._validate_target_mode(d, target, strict=True)
+                    warnings.extend(dev_warnings)
+                    if ok:
+                        plan.append({'gpu_stable_id': d.uuid, 'target_mode': target})
+                        changes.append({'gpu_stable_id': d.uuid, 'name': d.name, 'index': d.index,
+                            'current_mode': d.driver_mode, 'pending_mode': d.pending_driver_mode, 'target_mode': target})
+                if not plan:
+                    return {
+                        'Success': True,
+                        'Changed': False,
+                        'Message': tr('Переключение GPU не требуется: целевой режим {mode} уже активен.', mode=target),
+                        'Plan': [],
+                        'Warnings': warnings,
+                        'Devices': self.gpu_status(top)['Devices'],
+                    }
+                result = self._execute_plan(plan, top, changes)
+                result['Changed'] = bool(result.get('Success'))
+                result['Plan'] = plan
+                result['Changes'] = changes
+                if warnings:
+                    result['Warnings'] = warnings
+                return result
+            except Exception as exc:
+                self.log(str(exc))
+                return {'Success': False, 'Message': str(exc)}
+            finally:
+                self.state = 'IDLE'
+
+    def apply_gpu_profile_only(self, gpu_profile_id, suppress_model_handling=False, expected_plan=None, check_agents=True):
         with self._lock:
             try:
                 top = self.get_current_topology()
@@ -135,43 +288,9 @@ class ProfileExecutionManager:
                 if not plan:
                     config.set('active_gpu_profile', gpu_profile_id)
                     return {'Success': True, 'Message': tr('Переключение GPU не требуется: режимы уже соответствуют профилю'), **preview}
-                if any(supervisor.status(k)['running'] for k in supervisor.records if k.startswith(('agent:', 'frontend:'))):
+                if check_agents and any(supervisor.status(k)['running'] for k in supervisor.records if k.startswith(('agent:', 'frontend:'))):
                     return {'Success': False, 'Message': tr('Перед переключением GPU завершите и закройте агентов, запущенных из Station.')}
-                use_service = gpu_service_client.is_service_running()
-                if pm.is_llama_swap_running():
-                    stopped = pm.stop_llama_swap()
-                    if not stopped['Success']:
-                        return {'Success': False, 'Message': tr('{reason} Затем повторите переключение GPU.', reason=stopped['Message'])}
-                config.update({'active_model_profile': 'none', 'active_preset': None})
-                self.rollback_plan = [{'gpu_stable_id': p['gpu_stable_id'], 'target_mode': top.get_device_by_uuid(p['gpu_stable_id']).driver_mode} for p in plan]
-                self.state = 'SWITCHING'
-                self.log('Applying ' + str(plan))
-                if use_service:
-                    response = gpu_service_client.apply_driver_mode_plan(plan, timeout_ms=45000+15000*len(plan))
-                else:
-                    # No service: one UAC prompt for this switch only.
-                    from .services.elevated_switch import apply_plan_elevated
-                    self.log('GPU helper service is not running; using a one-time elevated switch')
-                    response = apply_plan_elevated(plan, timeout_ms=60000+15000*len(plan))
-                hardware.reinit()
-                verified = topology_engine.discover_live(force=True)
-                if response.get('RebootRequired'):
-                    response['Message'] = tr('Драйвер применит новые режимы только после перезагрузки Windows.')
-                if response.get('Success'):
-                    for entry in plan:
-                        device = verified.get_device_by_uuid(entry['gpu_stable_id'])
-                        if device is None or device.driver_mode != entry['target_mode'] or device.pending_driver_mode != entry['target_mode']:
-                            response = {'Success': False, 'Message': tr('Драйвер не подтвердил новый режим для {gpu}: ожидался {mode}.',
-                                gpu=device.name if device else entry['gpu_stable_id'], mode=entry['target_mode'])}
-                            break
-                if response.get('Success'):
-                    config.set('active_gpu_profile', gpu_profile_id)
-                    changes = ', '.join(f'GPU {c["index"]} → {c["target_mode"]}' for c in preview['Changes'])
-                    message = tr('Режимы GPU переключены и проверены: {changes}. Модель выгружена — загрузите её заново, когда будете готовы.', changes=changes)
-                    response['Message'] = message if use_service else tr('(без службы, с подтверждением прав) {message}', message=message)
-                self.log(response.get('Message', str(response)))
-                response['RollbackPlan'] = self.rollback_plan
-                return response
+                return {**preview, **self._execute_plan(plan, top, preview['Changes'], gpu_profile_id=gpu_profile_id)}
             except Exception as exc:
                 self.log(str(exc))
                 return {'Success': False, 'Message': str(exc)}

@@ -1,12 +1,12 @@
 # Development handoff
 
-Updated: 2026-11-13. **Release v0.2.0-beta.30: Taskbar Feather Icon Elimination & GPU Responsiveness.**
+Updated: 2026-12-05. **Release v0.2.0-beta.31: Agent-Accessible Per-GPU TCC/WDDM Switching.**
 
 ## Текущая работа
-- **Цель**: Сборка, выпуск и установка стабильной версии `v0.2.0-beta.30` со всеми исправлениями (устранение пера Tkinter в панели задач, повышение приоритета потока UI, вынос дискового I/O из потока интерфейса, оптимизация рендеринга трея).
-- **Этап**: Завершено. Сборка `LocalAgentAIStation-0.2.0-beta.30-Setup-x64.exe` успешно скомпилирована, проверена и установлена на локальный ПК.
-- **Следующий конкретный шаг**: Мониторинг пользовательской работы под нагрузкой и проверка стабильности иконки и интерфейса.
-- **Критерий завершения**: Инсталлятор и бинарники собраны, хеши и BUILD.json зафиксированы, все 297 тестов пройдены, новая версия установлена и запущена (PID 69284).
+- **Цель**: Добавить программный/агентский функционал переключения отдельной видеокарты NVIDIA в режим TCC и обратно в WDDM (CLI `--gpu-status`, `--gpu-mode`, навык `laas-gpu-mode` для агентов, исправление пути установки helper-службы в Program Files) и выпустить новый билд `v0.2.0-beta.31`.
+- **Этап**: Сборка нового релиза `v0.2.0-beta.31` через `build_installer.ps1`.
+- **Следующий конкретный шаг**: Зафиксировать коммит, собрать инсталлятор `LocalAgentAIStation-0.2.0-beta.31-Setup-x64.exe` и обновить `tools/handoff_snapshot.py`.
+- **Критерий завершения**: Все тесты pytest и C# helper protocol checks пройдены, собран инсталлятор `dist/release/LocalAgentAIStation-0.2.0-beta.31-Setup-x64.exe` и `dist/release/BUILD.json`.
 - **Подтверждённые результаты**:
   1. Реализован `apply_window_icon` в `src/ui/common.py`, устанавливающий иконку окна и класса Win32 нативно через Win32 API (`SendMessageW` WM_SETICON, `SetClassLongPtrW` GCLP_HICON/HICONSM с 64-битными argtypes) и `iconphoto(True)`. Исключено появление синего пера Tkinter при инициализации и при восстановлении из трея.
   2. В `src/ui/update_dialog.py` исправлен битый путь к `assets/app.ico` на `apply_window_icon`.

@@ -17,6 +17,113 @@ from .i18n import tr
 log = logging.getLogger(__name__)
 
 SKILL_NAME = "comfyui-image-gen"
+GPU_SKILL_NAME = "laas-gpu-mode"
+
+GPU_MODE_SCRIPT_TEMPLATE = '''#!/usr/bin/env python3
+"""
+LAAS GPU Mode Switcher CLI Helper for AI Agents.
+Switches NVIDIA GPUs between WDDM and TCC via Local Agent AI Station.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def load_config():
+    cfg_file = Path(__file__).resolve().parent.parent / "config.json"
+    if cfg_file.is_file():
+        try:
+            return json.loads(cfg_file.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def resolve_station_cmd(cfg):
+    exe = cfg.get("station_exe")
+    if exe and Path(exe).is_file():
+        return [exe]
+    main_pyw = cfg.get("station_main")
+    if main_pyw and Path(main_pyw).is_file():
+        return [cfg.get("python_exe") or sys.executable, main_pyw]
+    candidates = [
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Local Agent AI Station" / "LocalAgentAIStation.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\\Program Files")) / "Local Agent AI Station" / "LocalAgentAIStation.exe",
+    ]
+    for c in candidates:
+        if c.is_file():
+            return [str(c)]
+    raise FileNotFoundError("LocalAgentAIStation.exe not found")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Query or switch NVIDIA GPU driver mode (TCC/WDDM) via LAAS")
+    parser.add_argument("--status", action="store_true", help="Show GPU list and driver modes")
+    parser.add_argument("--mode", choices=["TCC", "WDDM", "tcc", "wddm"], help="Target driver mode")
+    parser.add_argument("--gpu", help="GPU index, UUID, name substring, or 'all'")
+    parser.add_argument("--profile", help="GPU profile ID (e.g. gpu-all-tcc, gpu-all-wddm)")
+    args = parser.parse_args()
+
+    cfg = load_config()
+    cmd = resolve_station_cmd(cfg)
+    if args.status or (not args.mode and not args.profile):
+        cmd.append("--gpu-status")
+    elif args.profile:
+        cmd.extend(["--gpu-profile", args.profile])
+    else:
+        cmd.extend(["--gpu-mode", args.mode.upper()])
+        if args.gpu is not None:
+            cmd.extend(["--gpu", str(args.gpu)])
+
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.stdout:
+        print(res.stdout.strip())
+    if res.stderr:
+        print(res.stderr.strip(), file=sys.stderr)
+    sys.exit(res.returncode)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+GPU_SKILL_MD_TEMPLATE = """---
+name: {skill_name}
+description: Query NVIDIA GPU driver modes and switch a GPU card between WDDM and TCC (and back) via Local Agent AI Station (LAAS).
+---
+
+# LAAS GPU Mode Switcher (TCC / WDDM)
+
+Use this skill when you need to inspect NVIDIA GPU driver modes or switch a specific GPU card into **TCC** (Tesla Compute Cluster) mode and back to **WDDM**.
+
+## Commands
+
+### 1. Check current GPU modes and indices
+```bash
+python "{script_path}" --status
+```
+
+### 2. Switch a GPU card to TCC
+> **Note:** The target GPU must not have an active display attached (`display_active: false`).
+```bash
+python "{script_path}" --mode TCC --gpu <index_or_uuid>
+```
+
+### 3. Switch a GPU card back to WDDM
+```bash
+python "{script_path}" --mode WDDM --gpu <index_or_uuid>
+```
+
+### 4. Direct LAAS CLI (alternative)
+```bash
+"{station_cmd}" --gpu-status
+"{station_cmd}" --gpu-mode TCC --gpu <index_or_uuid>
+"{station_cmd}" --gpu-mode WDDM --gpu <index_or_uuid>
+```
+"""
 
 GENERATE_SCRIPT_TEMPLATE = '''#!/usr/bin/env python3
 """
@@ -321,8 +428,59 @@ class KnowledgeDistributor:
 
         return "http://127.0.0.1:8188"
 
+    def deploy_gpu_mode_skill(self) -> dict:
+        """Generates the laas-gpu-mode skill and deploys it to all installed agents."""
+        import sys
+        from .paths import SOURCE_DIR
+
+        agent_dirs = self.detect_agent_skills_dirs()
+        deployed_agents = []
+        deployed_paths = []
+        is_frozen = getattr(sys, "frozen", False)
+        station_exe = sys.executable if is_frozen else ""
+        station_main = str(SOURCE_DIR / "main.pyw")
+        station_cmd = station_exe if station_exe else f"{sys.executable} {station_main}"
+        config_data = {
+            "station_exe": station_exe,
+            "station_main": station_main,
+            "python_exe": "" if is_frozen else sys.executable,
+            "updated_at": time.time(),
+        }
+
+        for agent_name, skills_root in agent_dirs.items():
+            skill_dir = skills_root / GPU_SKILL_NAME
+            scripts_dir = skill_dir / "scripts"
+            scripts_dir.mkdir(parents=True, exist_ok=True)
+
+            script_file = scripts_dir / "gpu_mode.py"
+            with open(script_file, "w", encoding="utf-8") as f:
+                f.write(GPU_MODE_SCRIPT_TEMPLATE)
+
+            cfg_file = skill_dir / "config.json"
+            with open(cfg_file, "w", encoding="utf-8") as f:
+                json.dump(config_data, f, indent=2)
+
+            skill_md_content = GPU_SKILL_MD_TEMPLATE.format(
+                skill_name=GPU_SKILL_NAME,
+                script_path=str(script_file.resolve()),
+                station_cmd=station_cmd,
+            )
+            skill_md_file = skill_dir / "SKILL.md"
+            with open(skill_md_file, "w", encoding="utf-8") as f:
+                f.write(skill_md_content)
+
+            deployed_agents.append(agent_name)
+            deployed_paths.append(str(skill_dir))
+            log.info("Deployed GPU mode skill to %s at %s", agent_name, skill_dir)
+
+        return {
+            "success": True,
+            "agents_updated": deployed_agents,
+            "paths": deployed_paths,
+        }
+
     def deploy(self, server_url: Optional[str] = None) -> dict:
-        """Generates the comfyui-image-gen skill and deploys it to all installed agents."""
+        """Generates the comfyui-image-gen and laas-gpu-mode skills and deploys them to all installed agents."""
         if not server_url:
             server_url = self.get_comfy_endpoint()
 
@@ -362,11 +520,13 @@ class KnowledgeDistributor:
             deployed_paths.append(str(skill_dir))
             log.info("Deployed ComfyUI skill to %s at %s", agent_name, skill_dir)
 
+        gpu_res = self.deploy_gpu_mode_skill()
         return {
             "success": True,
             "server_url": server_url,
             "agents_updated": deployed_agents,
-            "paths": deployed_paths
+            "paths": deployed_paths,
+            "gpu_skill": gpu_res,
         }
 
     def sync_models_to_agents(self) -> dict:

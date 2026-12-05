@@ -144,7 +144,7 @@ class GpuModeServiceClient:
 
     def install_service(self):
         """Launch install_helper.ps1 with UAC elevation. Returns (success, message)."""
-        import subprocess
+        from pathlib import Path
         tools = self._tools_dir()
         script = tools / 'install_helper.ps1'
         helper = tools / 'LocalAgentGpuModeHelper.exe'
@@ -152,13 +152,20 @@ class GpuModeServiceClient:
             return False, tr('Файл install_helper.ps1 не найден в папке {path}', path=tools)
         if not helper.is_file():
             return False, tr('Файл LocalAgentGpuModeHelper.exe не найден в папке {path}', path=tools)
+        program_files = Path(os.environ.get('ProgramFiles', r'C:\Program Files')).resolve()
+        try:
+            tools_resolved = Path(tools).resolve()
+            is_in_pf = tools_resolved.is_relative_to(program_files)
+        except Exception:
+            is_in_pf = False
+        install_path = tools_resolved if is_in_pf else (program_files / 'Local Agent AI Station' / 'GpuHelper')
         try:
             import ctypes
             # ShellExecuteW with "runas" verb — shows UAC dialog
             rc = ctypes.windll.shell32.ShellExecuteW(
                 None, 'runas',
                 'powershell.exe',
-                f'-NoProfile -ExecutionPolicy Bypass -File "{script}" -InstallPath "{tools}"',
+                f'-NoProfile -ExecutionPolicy Bypass -File "{script}" -InstallPath "{install_path}"',
                 str(tools), 1  # SW_SHOWNORMAL
             )
             # ShellExecuteW returns >32 on success

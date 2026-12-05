@@ -25,6 +25,32 @@ def wait_for_previous_instance(timeout=20.0):
         pass
 
 
+def _attach_console_if_needed():
+    """Attach to parent console for windowed PyInstaller EXE when invoked from a terminal."""
+    if sys.platform != 'win32' or sys.stdout is not None:
+        return
+    try:
+        import ctypes
+        if ctypes.windll.kernel32.AttachConsole(-1):
+            sys.stdout = open('CONOUT$', 'w', encoding='utf-8', buffering=1)
+            sys.stderr = open('CONOUT$', 'w', encoding='utf-8', buffering=1)
+    except Exception:
+        pass
+
+
+def _write_cli_output(payload, output_path=None):
+    content = json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+    if output_path:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(content, encoding='utf-8')
+        return
+    _attach_console_if_needed()
+    if sys.stdout:
+        print(content)
+    else:
+        raise ValueError('Use --output report.json with the windowed executable')
+
+
 def main():
     parser = argparse.ArgumentParser(description='Local Agent AI Station (LAAS)')
     parser.add_argument('--gui', action='store_true')
@@ -33,7 +59,11 @@ def main():
     parser.add_argument('--startup', action='store_true', help='Started by the current-user Windows shortcut')
     parser.add_argument('--no-startup', action='store_true', help='Skip automatic component startup for this session')
     parser.add_argument('--doctor', action='store_true', help='Read-only hardware/runtime diagnostics as JSON')
-    parser.add_argument('--output', type=Path, help='Write the diagnostic report to this file')
+    parser.add_argument('--gpu-status', action='store_true', help='Print GPU driver modes (WDDM/TCC) and helper status as JSON')
+    parser.add_argument('--gpu-mode', type=str, help='Switch GPU driver mode to TCC or WDDM')
+    parser.add_argument('--gpu', type=str, help='Target GPU index, UUID, name, or "all" for --gpu-mode')
+    parser.add_argument('--gpu-profile', type=str, help='Apply a GPU hardware profile (e.g. gpu-all-tcc, gpu-all-wddm)')
+    parser.add_argument('--output', type=Path, help='Write the diagnostic or CLI result to this file')
     parser.add_argument('--data-dir', type=Path, help='Use this persistent Station data directory')
     parser.add_argument('--migrate', action='store_true', help='Preview legacy migration')
     parser.add_argument('--apply', action='store_true', help='Apply the requested migration after preview')
@@ -51,29 +81,30 @@ def main():
             'hardware': topology_engine.discover_live().to_dict(),
             'agents': StationController().discover_agents(),
             'gpu_helper': gpu_service_client.get_driver_modes()}
-        content = json.dumps(report, indent=2, ensure_ascii=False)
-        if args.output:
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(content, encoding='utf-8')
-        elif sys.stdout:
-            print(content)
-        else:
-            raise ValueError('Use --doctor --output report.json with the windowed executable')
+        _write_cli_output(report, args.output)
         return 0
+    if args.gpu_status:
+        from src.gpu_modes import gpu_mode_manager
+        report = gpu_mode_manager.gpu_status()
+        _write_cli_output(report, args.output)
+        return 0 if report.get('Success', True) else 1
+    if args.gpu_mode:
+        from src.gpu_modes import gpu_mode_manager
+        result = gpu_mode_manager.set_gpu_mode(args.gpu_mode, gpu_selector=args.gpu, check_agents=False)
+        _write_cli_output(result, args.output)
+        return 0 if result.get('Success') else 1
+    if args.gpu_profile:
+        from src.gpu_modes import gpu_mode_manager
+        result = gpu_mode_manager.apply_gpu_profile_only(args.gpu_profile, check_agents=False)
+        _write_cli_output(result, args.output)
+        return 0 if result.get('Success') else 1
     if args.migrate:
         from src.migration import preview_migration, apply_migration
         plan = preview_migration(swap_config=args.swap_config)
         report = {'preview': plan.summary()}
         if args.apply:
             report['result'] = apply_migration(plan)
-        content = json.dumps(report, indent=2, ensure_ascii=False, default=str)
-        if args.output:
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(content, encoding='utf-8')
-        elif sys.stdout:
-            print(content)
-        else:
-            raise ValueError('Use --migrate --output report.json with the windowed executable')
+        _write_cli_output(report, args.output)
         return 0
     from src.paths import logs_dir
     logs = logs_dir()
@@ -127,7 +158,7 @@ if __name__ == '__main__':
         logging.exception('Station startup failed')
         if sys.stderr:
             print(str(exc), file=sys.stderr)
-        elif not any(flag in sys.argv for flag in ('--doctor', '--migrate')):
+        elif not any(flag in sys.argv for flag in ('--doctor', '--migrate', '--gpu-status', '--gpu-mode', '--gpu-profile')):
             import ctypes
             from src.paths import data_dir
             from src.i18n import tr

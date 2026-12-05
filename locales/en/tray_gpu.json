@@ -111,5 +111,11 @@
   "Среднее GPU": "GPU average",
   "Мощность: {draw}{limit}": "Power: {draw}{limit}",
   "Вентилятор: {fan}": "Fan: {fan}",
-  "Троттлинг: {reasons}": "Throttling: {reasons}"
+  "Троттлинг: {reasons}": "Throttling: {reasons}",
+  "GPU «{gpu}» не найдена": "GPU “{gpu}” not found",
+  "Видеокарты NVIDIA не обнаружены": "No NVIDIA GPUs detected",
+  "Найдено несколько GPU NVIDIA. Укажите --gpu <индекс или UUID>. Доступны: {gpus}": "Multiple NVIDIA GPUs detected. Specify --gpu <index or UUID>. Available: {gpus}",
+  "Несколько GPU соответствуют «{gpu}»; укажите индекс или UUID.": "Multiple GPUs match “{gpu}”; specify an index or UUID.",
+  "Недопустимый режим GPU: {mode}. Ожидается TCC или WDDM.": "Invalid GPU mode: {mode}. Expected TCC or WDDM.",
+  "Переключение GPU не требуется: целевой режим {mode} уже активен.": "GPU switch not needed: target mode {mode} is already active."
 }
