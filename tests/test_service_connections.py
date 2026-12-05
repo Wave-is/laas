@@ -52,6 +52,17 @@ def test_http_form_keeps_explicit_health_path_and_advanced_fields():
     assert result['health_url'].endswith(':8000/health') and result['custom_note'] == 'keep'
 
 
+def test_comfy_profile_survives_unwritable_skill_directory(services, monkeypatch, caplog):
+    manager, _ = services
+    deploy = Mock(side_effect=PermissionError('read-only skill directory'))
+    monkeypatch.setattr('src.skill_distributor.skill_distributor.deploy', deploy)
+    profile = remote(kind='comfyui')
+    manager.save(profile, '')
+    deploy.assert_called_once_with(server_url=profile['url'])
+    assert manager.profiles()['worker']['url'] == profile['url']
+    assert 'skill deployment failed' in caplog.text
+
+
 @pytest.mark.parametrize('url', ['localhost:8188', 'file:///tmp/x', 'http://u:p@example.test',
     'http://host:99999', 'http://host:abc', 'http://host/a b'])
 def test_bad_service_addresses_rejected(url):

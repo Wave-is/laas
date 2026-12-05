@@ -1,5 +1,6 @@
 """Local process ownership, remote connections, and opt-in HTTP health checks."""
 from copy import deepcopy
+import logging
 from pathlib import Path
 import threading
 import time
@@ -10,6 +11,8 @@ from .supervisor import supervisor
 from .validation import validate_registry
 from .secrets_store import secret_store
 from .i18n import tr
+
+log = logging.getLogger(__name__)
 
 
 class SharedServices:
@@ -46,7 +49,7 @@ class SharedServices:
                     from .skill_distributor import skill_distributor
                     skill_distributor.deploy(server_url=profile.get('url'))
                 except Exception as ex:
-                    log.debug("Auto-deploy comfyui skill failed in SharedServices.save: %s", ex)
+                    log.warning("ComfyUI profile saved, but skill deployment failed: %s", ex)
 
     def remove(self, id, expected_digest):
         with self._lock:

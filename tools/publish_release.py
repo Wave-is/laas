@@ -1,6 +1,7 @@
 """Publish official GitHub Release with binary assets."""
 import os
 import json
+from pathlib import Path
 import subprocess
 import urllib.request
 import urllib.error
@@ -10,8 +11,31 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 from src.version import VERSION
+from prepare_release import sha
+
+
+def release_assets(release_dir):
+    build = json.loads((release_dir / 'BUILD.json').read_text(encoding='utf-8'))
+    testing = json.loads((release_dir / 'TESTING.json').read_text(encoding='utf-8-sig'))
+    installer = f'LocalAgentAIStation-{VERSION}-Setup-x64.exe'
+    source = f'LocalAgentAIStation-{VERSION}-source.zip'
+    if build['version'] != VERSION or any(
+        testing.get(key) != build[key] for key in ('version', 'source_commit', 'installer_sha256')
+    ):
+        raise RuntimeError('TESTING.json must describe this exact version, commit and installer.')
+    for name, key in ((installer, 'installer_sha256'), (source, 'source_archive_sha256')):
+        if sha(release_dir / name) != build[key]:
+            raise RuntimeError(f'Release asset checksum mismatch: {name}')
+    checksums = (release_dir / 'SHA256SUMS.txt').read_text(encoding='ascii')
+    for name in (installer, source, 'BUILD.json'):
+        if f'{sha(release_dir / name)}  {name}' not in checksums.splitlines():
+            raise RuntimeError(f'Missing or invalid published checksum: {name}')
+    return [installer, source, 'BUILD.json', 'TESTING.json', 'SHA256SUMS.txt']
 
 def main():
+    release_dir = Path(ROOT) / 'dist' / 'release'
+    target_files = release_assets(release_dir)
+    commit = json.loads((release_dir / 'BUILD.json').read_text(encoding='utf-8'))['source_commit']
     input_data = 'protocol=https\nhost=github.com\n\n'
     res = subprocess.run(['git', 'credential', 'fill'], input=input_data, capture_output=True, text=True, check=True)
     token = None
@@ -32,15 +56,21 @@ def main():
 
     body = {
         'tag_name': f'v{VERSION}',
-        'target_commitish': 'main',
+        'target_commitish': commit,
         'name': f'Local Agent AI Station {VERSION}',
-        'body': f'Release v{VERSION}: Direct NVML C-API, Priority Elevation & High-Load GUI Responsiveness.\n\n'
-                f'- Direct NVML In-Process Queries: replaced nvidia-smi subprocess storm with direct nvml.dll C-calls (<0.5ms vs 2.5s+).\n'
-                f'- Process Priority Elevation: Station process elevated to ABOVE_NORMAL_PRIORITY_CLASS (0x8000) on Windows to protect GUI from compute starvation.\n'
-                f'- Event Loop Breathing & Telemetry Coalescing: bounded event draining (max 8/tick) and coalesced redundant telemetry frames so Windows DWM PeekMessage is never starved.\n'
-                f'- Minimized/Tray Redraw Skip: skips heavy canvas/widget redraws when window is minimized or hidden in tray.\n'
-                f'- Reliable Window Restoration: restore_window() via Win32 ShowWindow(SW_RESTORE) + SetForegroundWindow guarantees foreground restoration from tray under heavy workloads.\n'
-                f'- Crash & Orphan Banner Fixes: guarded gpu_confirmation against AttributeError and ensured autostart banner cleans up cleanly.',
+        'body': (
+            '### English\n'
+            'Setup and updates preserve external model servers. ComfyUI profiles save even if skill '
+            'deployment fails. Skills use the configured agent directories.\n\n'
+            '### Русский\n'
+            'Установщик и обновление больше не завершают внешние серверы моделей. '
+            'Профиль ComfyUI сохраняется при сбое установки навыка. '
+            'Навыки устанавливаются в настроенные папки агентов.\n\n'
+            '### Українська\n'
+            'Встановлення й оновлення більше не зупиняють зовнішні сервери моделей. '
+            'Профіль ComfyUI зберігається навіть за помилки встановлення навички. '
+            'Навички встановлюються в налаштовані папки агентів.'
+        ),
         'draft': False,
         'prerelease': True
     }
@@ -56,20 +86,8 @@ def main():
         raise
 
     upload_base = upload_url_template.split('{')[0]
-    release_dir = os.path.join(ROOT, 'dist', 'release')
-
-    target_files = [
-        f'LocalAgentAIStation-{VERSION}-Setup-x64.exe',
-        f'LocalAgentAIStation-{VERSION}-source.zip',
-        'BUILD.json',
-        'TESTING.json',
-        'SHA256SUMS.txt'
-    ]
-
     for fname in target_files:
-        fpath = os.path.join(release_dir, fname)
-        if not os.path.isfile(fpath):
-            continue
+        fpath = release_dir / fname
         upload_url = f'{upload_base}?name={fname}'
         with open(fpath, 'rb') as f:
             file_bytes = f.read()
@@ -85,7 +103,7 @@ def main():
             asset_info = json.loads(up_resp.read().decode('utf-8'))
             print(f"Uploaded {fname} successfully! Asset ID: {asset_info['id']}")
 
-    print('ALL ASSETS UPLOADED SUCCESSFULLY FOR BETA 26!')
+    print(f'Uploaded all assets for {VERSION}.')
 
 
 

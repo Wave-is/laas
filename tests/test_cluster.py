@@ -147,6 +147,7 @@ class TestCluster(unittest.TestCase):
         fresh_cm.import_nodes_xml(xml_text, merge=True)
 
     def test_skill_distributor_deployment(self):
+        from unittest.mock import patch
         import tempfile
         from pathlib import Path
         from src.skill_distributor import SkillDistributor
@@ -158,10 +159,12 @@ class TestCluster(unittest.TestCase):
             (mock_home / ".gemini" / "config").mkdir(parents=True)
 
             dist = SkillDistributor()
-            # Monkeypatch Path.home for test
-            orig_home = Path.home
-            try:
-                Path.home = lambda: mock_home
+            with patch.object(Path, 'home', return_value=mock_home), patch.dict('os.environ', {
+                'QWEN_HOME': str(mock_home / '.qwen'),
+                'HERMES_HOME': str(mock_home / '.hermes'),
+                'OPENCLAW_STATE_DIR': str(mock_home / '.openclaw'),
+                'PI_CODING_AGENT_DIR': str(mock_home / '.pi'),
+            }):
                 detected = dist.detect_agent_skills_dirs()
                 self.assertIn("Qwen Code Desktop / CLI", detected)
                 self.assertIn("Google Antigravity", detected)
@@ -178,8 +181,6 @@ class TestCluster(unittest.TestCase):
                 skill_content = (qwen_skill / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIn("comfyui-image-gen", skill_content)
                 self.assertIn("http://127.0.0.1:8188", skill_content)
-            finally:
-                Path.home = orig_home
 
     def test_skill_distribution_i18n(self):
         self.assertIn("📢 Рассказать агентам", catalog("uk"))

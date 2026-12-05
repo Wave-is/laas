@@ -132,12 +132,13 @@ def test_control_center_lazy_page_building():
 
 
 def test_instance_path_normalization(tmp_path):
+    import os
     from src.instance import StationInstance
     p1 = str(tmp_path)
-    p2 = str(tmp_path).upper()
+    p2 = p1.upper() if os.name == 'nt' else p1 + '/.'
     inst1 = StationInstance(p1)
     inst2 = StationInstance(p2)
-    assert inst1.directory == inst2.directory
+    assert os.path.normcase(str(inst1.directory)) == os.path.normcase(str(inst2.directory))
     assert inst1.mutex_name == inst2.mutex_name
     assert inst1.port == inst2.port
 

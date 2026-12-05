@@ -52,7 +52,8 @@ class OpenClawAdapter(AgentRuntimeAdapter):
             return Result(Support.DEGRADED, tr('OpenClaw найден, но не отвечает на проверку версии: {error}', error=exc))
 
     def get_config_locations(self, workspace=None):
-        home = Path(self.settings.get('home') or os.environ.get('OPENCLAW_STATE_DIR', Path.home() / '.openclaw')).expanduser()
+        home = Path(self.settings.get('home') or os.environ.get('OPENCLAW_STATE_DIR')
+                    or os.environ.get('OPENCLAW_HOME') or Path.home() / '.openclaw').expanduser()
         configured = self.settings.get('config_path')
         # A Station home override must not accidentally edit the ambient user's config.
         path = configured or (None if self.settings.get('home') else os.environ.get('OPENCLAW_CONFIG_PATH')) or home / 'openclaw.json'

@@ -311,11 +311,12 @@ class UpdateManager:
         if not self.installer_path or not self.installer_path.is_file():
             return False, tr('Файл обновления не найден. Скачайте его заново.')
 
-        try:
-            from .setup_guard import release_setup_guard
-            release_setup_guard()
-        except Exception:
-            pass
+        from .process_manager import KEY
+        from .supervisor import supervisor
+        if supervisor.status(KEY)['owned']:
+            stopped = supervisor.stop(KEY)
+            if not stopped['success']:
+                return False, stopped['message']
 
         target_exe = str(Path(sys.executable).resolve()) if getattr(sys, 'frozen', False) else ''
         target_dir = str(Path(sys.executable).resolve().parent) if getattr(sys, 'frozen', False) else ''
@@ -334,7 +335,7 @@ class UpdateManager:
 
         script_content = f"""\
 # Local Agent AI Station detached updater v2
-# Handles running llama-swap/llama-server: stops them before install, restarts after.
+# Wait for normal shutdown before invoking Setup.
 param([int]$WaitPid = {current_pid})
 $ErrorActionPreference = 'SilentlyContinue'
 $logFile = Join-Path $env:TEMP 'laas_update.log'
@@ -354,20 +355,17 @@ Log 'Mode        : CURRENTUSER (no UAC required)'
 
 # ---- 1. Wait for Station UI process to exit ----
 if ($WaitPid -gt 0) {{
-    Log "Waiting for Station UI (PID=$WaitPid) to exit (timeout 15s)..."
-    try {{ Wait-Process -Id $WaitPid -Timeout 15 -ErrorAction Stop; Log 'Station UI exited.' }}
-    catch {{ Log "Wait-Process timeout or error: $($_.Exception.Message). Force terminating." }}
+    $station = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
+    if ($station) {{
+        try {{ Wait-Process -InputObject $station -Timeout 15 -ErrorAction Stop }}
+        catch {{
+            if (-not $station.HasExited) {{
+                Log "Station did not exit. Update cancelled: $($_.Exception.Message)"
+                exit 1
+            }}
+        }}
+    }}
 }}
-
-# ---- 2. Force-terminate any lingering Station or engine processes to unlock DLLs and free GPU VRAM ----
-Log "Ensuring all Station and engine processes are stopped..."
-Get-Process -Name 'LocalAgentAIStation','llama-swap','llama-server' -ErrorAction SilentlyContinue | ForEach-Object {{
-    Log "Stopping PID=$($_.Id) ($($_.Name))..."
-    try {{
-        Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
-    }} catch {{}}
-}}
-Start-Sleep -Milliseconds 800
 
 # ---- 3. Run installer (per-user by default; elevates with UAC if target is in Program Files or code 5) ----
 $installer = '{str(self.installer_path)}'

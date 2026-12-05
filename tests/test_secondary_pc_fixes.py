@@ -19,10 +19,10 @@ def test_default_settings_threshold_and_tray():
 
 
 def test_default_models_folder():
-    expected_drive = 'D:\\LLM' if Path('D:/').exists() else 'C:\\LLM'
+    expected_drive = Path('D:/LLM' if Path('D:/').exists() else 'C:/LLM')
     assert DEFAULT_SETTINGS['models_dir'] == ''
-    assert str(default_models_dir()) == expected_drive
-    assert str(models_dir()) == expected_drive
+    assert default_models_dir() == expected_drive
+    assert models_dir() == expected_drive
 
 
 def test_logs_dir_configurable(tmp_path):

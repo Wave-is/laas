@@ -42,10 +42,11 @@ def test_corrupted_configuration_is_never_replaced_by_defaults(tmp_path):
 
 def test_failed_setting_write_does_not_update_memory(tmp_path, monkeypatch):
     config = AppConfig(tmp_path / 'station.yaml')
+    before = config.get('language')
     monkeypatch.setattr('src.config.atomic_write', lambda *a, **kw: (_ for _ in ()).throw(OSError('Disk full')))
     with pytest.raises(OSError):
-        config.set('language', 'uk')
-    assert config.get('language') == 'ru'
+        config.set('language', 'uk' if before != 'uk' else 'en')
+    assert config.get('language') == before
 
 def test_settings_instances_do_not_share_default_lists(tmp_path):
     first, second = AppConfig(tmp_path/'a.yaml'), AppConfig(tmp_path/'b.yaml')

@@ -1,5 +1,30 @@
 # Work log
 
+## 2026-12-05 — Исправления по аудиту beta.31, кандидат beta.32
+
+Убрана остановка по имени из Setup/OTA, исправлены ComfyUI и пути навыков,
+изоляция тестов и Linux regressions. Проверено: Windows 304 теста, Ubuntu 303
+и 1 пропуск, helper 10, компиляция Setup, doctor и gpu-status нового EXE.
+CI формирует TESTING.json для реально испытанного артефакта. Локальный кандидат
+собран без engine, установочный цикл и публикация остаются отдельным этапом.
+
+## 2026-12-05 — Независимая проверка последней сборки beta.31
+
+- Проверены source/EXE/installer/release 7385a75, контрольные суммы, source ZIP,
+  установленная версия и статус helper. На ПК остались beta.30 (user Programs)
+  и beta.18 (Program Files); helper Running. Рабочие настройки не менялись.
+- Выполнены 302 pytest с изолированными HOME/USERPROFILE и 10 compiled helper
+  protocol checks. Первый sandbox pytest: 296 pass/6 fail; отдельное воспроизведение
+  подтвердило NameError в сохранении ComfyUI при ошибке доставки навыка и пропуск
+  нестандартных agent homes. Полная изоляция маскирует эти пути, а не исправляет их.
+- EXE doctor/GPU status, generated skill stdout, два отрицательных CLI-сценария
+  и базовый UI осмотр выполнены; тестовый GUI завершён. Реальные GPU не переключались.
+- Найден P1: installer/OTA останавливают процессы по имени без проверки владения.
+  Setup не запускался. CI текущего коммита красный; TESTING.json в релизе от alpha.1.
+- Создан BUILD_REVIEW_2026-12-05.md, обновлены HANDOFF/VALIDATION и локальная передача.
+  Продуктовый код и существующая правка tools/publish_release.py не изменялись;
+  коммита, push, пересборки и новой публикации нет. Дефекты остаются неисправленными.
+
 ## 2026-12-05 — Release v0.2.0-beta.31: Agent-Accessible Per-GPU TCC/WDDM Switching
 
 1. **Per-GPU TCC/WDDM Switching & Status API (`src/gpu_modes.py`, `main.pyw`)**:

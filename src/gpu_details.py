@@ -221,7 +221,7 @@ class GpuDetailsCache:
         if not force and self._queried is not None and now - self._queried < self.interval:
             return False
         self._queried = now
-        if not find_nvidia_smi():
+        if self.runner is run_nvidia_smi and not find_nvidia_smi():
             with self._lock:
                 self._details = {}
                 self._nvlink = {}

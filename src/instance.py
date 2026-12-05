@@ -24,6 +24,7 @@ class StationInstance:
         self.mutex_name = f'Local\\LocalAgentAIStation_{digest[:16]}'
         self.mutex_handle = None
         self.server = None
+        self._listener = None
         self.stop = threading.Event()
         self.show_callback = None
         self.pending_show = False
@@ -35,7 +36,11 @@ class StationInstance:
         if sys.platform == 'win32':
             try:
                 import ctypes
+                from ctypes import wintypes
                 kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+                kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+                kernel.CreateMutexW.restype = wintypes.HANDLE
+                kernel.CloseHandle.argtypes = [wintypes.HANDLE]
                 handle = kernel.CreateMutexW(None, False, self.mutex_name)
                 last_err = ctypes.get_last_error()
                 if last_err in (ERROR_ALREADY_EXISTS, ERROR_ACCESS_DENIED) or not handle:
@@ -51,6 +56,8 @@ class StationInstance:
 
         # 2. Bind loopback socket for inter-process SHOW signals
         server = socket.socket()
+        if sys.platform != 'win32':
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.settimeout(0.5)
         try:
             server.bind(('127.0.0.1', self.port))
@@ -64,8 +71,7 @@ class StationInstance:
                     self.port = server.getsockname()[1]
                 except OSError:
                     server.close()
-                    import ctypes
-                    ctypes.windll.kernel32.CloseHandle(self.mutex_handle)
+                    kernel.CloseHandle(self.mutex_handle)
                     self.mutex_handle = None
                     return False
             else:
@@ -121,7 +127,8 @@ class StationInstance:
                             client.sendall(b'LOCAL_AGENT_AI_STATION\n')
                 except (OSError, AttributeError):
                     pass
-        threading.Thread(target=run, daemon=True).start()
+        self._listener = threading.Thread(target=run, daemon=True)
+        self._listener.start()
 
     def listen(self, show):
         """Attach the UI show callback; triggers immediately if a SHOW was already received during startup."""
@@ -136,22 +143,26 @@ class StationInstance:
 
     def close(self):
         self.stop.set()
+        if self.server is None and not self.mutex_handle:
+            return
         if self.server:
             try:
                 self.server.close()
             except Exception:
                 pass
             self.server = None
-        if self.mutex_handle and sys.platform == 'win32':
-            try:
-                import ctypes
-                ctypes.windll.kernel32.CloseHandle(self.mutex_handle)
-            except Exception:
-                pass
-            self.mutex_handle = None
+        if self._listener and self._listener is not threading.current_thread():
+            self._listener.join(timeout=2.5)
         try:
             port_file = self.directory / '.instance_port'
             if port_file.is_file():
                 port_file.unlink()
         except OSError:
             pass
+        if self.mutex_handle and sys.platform == 'win32':
+            import ctypes
+            from ctypes import wintypes
+            close_handle = ctypes.WinDLL('kernel32').CloseHandle
+            close_handle.argtypes = [wintypes.HANDLE]
+            close_handle(self.mutex_handle)
+            self.mutex_handle = None

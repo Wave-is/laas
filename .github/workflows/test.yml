@@ -38,10 +38,63 @@ jobs:
           if ($process.ExitCode -ne 0) { throw 'Compiler setup failed' }
           ./build_installer.ps1 -ISCC (Join-Path $compiler 'ISCC.exe')
       - shell: pwsh
-        run: ./tools/test_installer.ps1
+        run: |
+          ./tools/test_installer.ps1
+          $build = Get-Content dist/release/BUILD.json -Raw | ConvertFrom-Json
+          $lifecycle = Get-Content runtime/installer-test/report.json -Raw | ConvertFrom-Json
+          if ($lifecycle.registryVersion -ne $build.version) { throw 'Installer version mismatch' }
+          @{
+            version = $build.version
+            source_commit = $build.source_commit
+            installer_sha256 = $build.installer_sha256
+            installer_lifecycle = $lifecycle
+            github_actions = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } | ConvertTo-Json -Depth 8 | Set-Content dist/release/TESTING.json -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
           name: LocalAgentAIStation-Windows-Setup
           path: |
             dist/release/*
             runtime/installer-test/report.json
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: windows-artifact
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: station-release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: LocalAgentAIStation-Windows-Setup
+          path: release-artifact
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python -c 'from src.version import VERSION; print(VERSION)')
+          tag="v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists."
+            exit 0
+          fi
+          notes="docs/releases/$version.md"
+          test -s "$notes"
+          cd release-artifact/dist/release
+          sha256sum --check SHA256SUMS.txt
+          jq -e --arg commit "$GITHUB_SHA" --arg version "$version" \
+            '.source_commit == $commit and .version == $version' BUILD.json >/dev/null
+          jq -e --slurpfile build BUILD.json \
+            '.source_commit == $build[0].source_commit and .version == $build[0].version and
+             .installer_sha256 == $build[0].installer_sha256 and
+             .installer_lifecycle.externalProcessesPreserved == "passed" and
+             .installer_lifecycle.uninstall == "passed"' TESTING.json >/dev/null
+          flags=()
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" \
+            "LocalAgentAIStation-$version-Setup-x64.exe" \
+            "LocalAgentAIStation-$version-source.zip" BUILD.json TESTING.json SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Local Agent AI Station $version" --notes-file "$GITHUB_WORKSPACE/$notes" "${flags[@]}"

@@ -1,5 +1,41 @@
 # Validation record
 
+## 2026-12-05 — Проверка кандидата beta.32
+
+- Windows/Python 3.13: 304 passed. Ubuntu 24.04/Python 3.12: 303 passed, 1 skipped.
+- 10 helper protocol checks, PyInstaller и Inno Setup прошли. Собранный EXE
+  вернул правильную версию beta.32 в doctor и реальные устройства в gpu-status.
+- Публикация отклоняет старый TESTING.json. CI формирует новый после lifecycle
+  теста. GitHub Actions для этих изменений ещё не запускался.
+- Setup lifecycle на занятом ПК не выполнялся. Кандидат без встроенного engine.
+  Артефакты и журналы: scratch/fix-beta31, локальная передача FIX_BETA31.md.
+
+## Проверка 0.2.0-beta.31 (2026-12-05, source 7385a75)
+
+Подробный результат: [BUILD_REVIEW_2026-12-05.md](BUILD_REVIEW_2026-12-05.md).
+Это проверка существующих артефактов, без пересборки или установки.
+
+- 302 pytest passed при полной изоляции USERPROFILE/HOME (236.14 с, exit 0).
+  Обычный sandbox-прогон: 296 passed / 6 failed из-за раздачи навыков в настоящий
+  home и необъявленного log в обработчике SharedServices.save. Оба дефекта
+  подтверждены отдельными изолированными воспроизведениями.
+- 10 compiled C# helper protocol checks passed вне sandbox; первый запуск внутри
+  sandbox завершился по таймауту named pipe. Live-служба не переключала GPU.
+- SHA256 артефактов и digest опубликованных installer/source/BUILD совпадают;
+  ZIP CRC и выборочное побайтовое соответствие исходников проверены.
+- Собранный EXE: doctor, gpu-status, отказ на неверный режим/несуществующую GPU,
+  stdout generated GPU skill — успешно. GUI dashboard/hardware/startup осмотрен;
+  в изолированном Windows home чтение Startup показало техническую ошибку,
+  поэтому реальную автозагрузку эта проверка не подтверждает. Тестовый GUI закрыт.
+- Инсталлятор и OTA содержат остановку всех одноимённых llama-процессов без
+  проверки владения. Установка/обновление на занятом рабочем ПК не выполнялись.
+- CI [47503283401](https://github.com/Wave-is/laas/actions/runs/47503283401):
+  failure; Linux 6 failed / 295 passed / 1 skipped, Windows artifact skipped.
+  Release TESTING.json относится к alpha.1. Старые успешные lifecycle-проверки
+  ниже не распространяются на текущий установщик beta.31.
+- Не испытаны этой сессией: tray, реальная загрузка модели/агента, GPU switching,
+  Setup lifecycle, remote ComfyUI, logout/login и другой физический компьютер.
+
 ## Release 0.2.0-beta.2 baseline (2026-09-17)
 
 - **Installer Language Prompt**: verified `ShowLanguageDialog=yes` and `UsePreviousLanguage=no` compilation with Inno Setup 6.7.3.

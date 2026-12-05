@@ -389,20 +389,32 @@ class KnowledgeDistributor:
 
     def detect_agent_skills_dirs(self) -> Dict[str, Path]:
         """Finds all existing agent root configurations and returns their skills/ directories."""
-        home = Path.home()
-        candidates = {
-            "Qwen Code Desktop / CLI": home / ".qwen" / "skills",
-            "Google Antigravity": home / ".gemini" / "config" / "skills",
-            "OpenClaw": home / ".openclaw" / "skills",
-            "Hermes": home / ".hermes" / "skills",
-        }
-        detected = {}
-        for agent_name, skills_path in candidates.items():
-            parent = skills_path.parent
-            if parent.is_dir() or skills_path.is_dir():
-                skills_path.mkdir(parents=True, exist_ok=True)
-                detected[agent_name] = skills_path
-        return detected
+        from .agents import load_adapters
+        from .paths import data_dir
+        from .storage import read_document
+
+        settings = {row['id']: row for row in read_document(data_dir() / 'config/agent_runtimes.yaml', [])}
+        adapters = load_adapters()
+        candidates = {"Google Antigravity": Path.home() / ".gemini/config/skills"}
+        for agent_id, name in (
+            ('qwen-code', 'Qwen Code Desktop / CLI'),
+            ('openclaw', 'OpenClaw'),
+            ('hermes', 'Hermes'),
+            ('pi', 'Pi Coding Agent'),
+        ):
+            adapter = adapters.get(agent_id)
+            if adapter is None:
+                continue
+            adapter.settings = settings.get(agent_id, {})
+            if adapter.settings.get('enabled') is False:
+                continue
+            locations = adapter.get_config_locations().data
+            if 'skills' in locations:
+                candidates[name] = Path(locations['skills'])
+            else:
+                home = Path(locations['state']) if 'state' in locations else Path(locations['user']).parent
+                candidates[name] = home / 'skills'
+        return {name: path for name, path in candidates.items() if path.parent.is_dir()}
 
     def get_comfy_endpoint(self) -> str:
         """Finds the active ComfyUI endpoint URL from ClusterManager or SharedServices."""

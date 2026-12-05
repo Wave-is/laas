@@ -38,6 +38,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 SetupMutex=Local\LocalAgentAIStation.Installer
+AppMutex=Local\LocalAgentAIStation.SetupGuard,Global\LocalAgentAIStation.SetupGuard
 CloseApplications=no
 RestartApplications=no
 RestartIfNeededByRun=no
@@ -98,16 +99,9 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  Code: Integer;
 begin
   Result := '';
   StartupLinkExisted := FileExists(StartupLinkPath());
-  // Force-terminate running Station and engine instances so files are fully unlocked and VRAM is freed.
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM LocalAgentAIStation.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM llama-server.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM llama-swap.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Sleep(500);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

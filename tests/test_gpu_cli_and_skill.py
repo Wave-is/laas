@@ -120,7 +120,12 @@ def test_set_gpu_mode_blocks_tcc_on_display_active_and_requires_selector_on_mult
 
 
 def test_cli_gpu_status_and_gpu_mode_output_json(tmp_path, monkeypatch):
-    import main as station_main
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+    source = Path(__file__).resolve().parents[1] / 'main.pyw'
+    loader = SourceFileLoader('station_main', str(source))
+    station_main = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(station_main)
 
     monkeypatch.setattr(
         'src.gpu_modes.gpu_mode_manager.gpu_status',
@@ -146,7 +151,7 @@ def test_cli_gpu_status_and_gpu_mode_output_json(tmp_path, monkeypatch):
 def test_deploy_gpu_mode_skill_writes_files(tmp_path, monkeypatch):
     fake_home = tmp_path / 'home'
     (fake_home / '.qwen').mkdir(parents=True)
-    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: fake_home))
+    monkeypatch.setenv('QWEN_HOME', str(fake_home / '.qwen'))
 
     dist = KnowledgeDistributor()
     res = dist.deploy_gpu_mode_skill()
@@ -155,3 +160,28 @@ def test_deploy_gpu_mode_skill_writes_files(tmp_path, monkeypatch):
     assert (skill_dir / 'SKILL.md').is_file()
     assert (skill_dir / 'config.json').is_file()
     assert (skill_dir / 'scripts' / 'gpu_mode.py').is_file()
+
+
+def test_skill_targets_follow_runtime_home_settings(tmp_path, monkeypatch):
+    from src.paths import data_dir
+    from src.storage import atomic_write
+
+    locations = {
+        'Qwen Code Desktop / CLI': tmp_path / 'qwen',
+        'Hermes': tmp_path / 'hermes',
+        'OpenClaw': tmp_path / 'claw',
+        'Pi Coding Agent': tmp_path / 'pi',
+    }
+    for path in locations.values():
+        path.mkdir()
+    monkeypatch.setenv('QWEN_HOME', str(tmp_path / 'unused'))
+    monkeypatch.setenv('HERMES_HOME', str(locations['Hermes']))
+    monkeypatch.setenv('OPENCLAW_STATE_DIR', str(locations['OpenClaw']))
+    monkeypatch.setenv('PI_CODING_AGENT_DIR', str(locations['Pi Coding Agent']))
+    monkeypatch.setenv('LOCAL_AGENT_STATION_HOME', str(tmp_path / 'station'))
+    atomic_write(data_dir() / 'config/agent_runtimes.yaml', [
+        {'id': 'qwen-code', 'home': str(locations['Qwen Code Desktop / CLI'])},
+    ])
+    found = KnowledgeDistributor().detect_agent_skills_dirs()
+    assert found == {name: home / 'skills' for name, home in locations.items()}
+    assert not any(path.exists() for path in found.values())

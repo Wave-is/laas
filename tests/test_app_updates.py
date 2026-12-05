@@ -95,6 +95,9 @@ def test_update_manager_apply_update_script(tmp_path, monkeypatch):
     assert '/VERYSILENT' in content or '/SILENT' in content
     assert '/NOCLOSEAPPLICATIONS' in content
     assert '/CURRENTUSER' in content
+    assert 'Stop-Process' not in content
+    assert 'taskkill' not in content
+    assert 'Update cancelled' in content
     assert str(installer) in content
     assert len(executed_cmds) == 1
     assert 'powershell.exe' in executed_cmds[0][0]

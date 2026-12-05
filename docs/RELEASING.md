@@ -1,4 +1,18 @@
-# Release procedure
+# Публикация версий
+
+Каждую завершённую версию отправляем в `Wave-is/laas` вместе с исходниками.
+Повышаем номер в `src/version.py` и добавляем заметки на английском, русском
+и украинском в `docs/releases/<версия>.md`. После push в main GitHub Actions
+проверяет исходники, собирает Windows Setup и проверяет его установку и удаление.
+Затем Actions публикует GitHub Release с установщиком, архивом исходников,
+манифестом, отчётом тестов и SHA256. Суффикс версии обозначает prerelease.
+
+Для уже опубликованного номера файлы не заменяются. Исправления выпускаются
+под новым номером. Сборки с неуспешными проверками остаются без релиза.
+Проверить результат можно в Actions и на странице Releases. Установщики CI
+не включают модельные движки и веса. Не отправляйте локальные данные и журналы.
+
+## Build and verification details
 
 Version source: `src/version.py`. Bump both the semantic version and the monotonically
 increasing four-part Windows version. Config schema versions are separate.
@@ -18,14 +32,14 @@ Keep the installer AppId and application executable name stable for upgrades.
    running-app guard, and removal of an owned Startup shortcut. Check all three Setup languages.
 6. Review `dist/release/BUILD.json`, source archive and SHA256SUMS.txt. The archive is
    created from HEAD, not the working folder. Never include runtime/handoff-local data.
-7. Push only the reviewed branch and intended version tag. Keep repository visibility
-   unchanged. Create a **prerelease**, with three-language notes and all files from
-   `dist/release/`. Download the uploaded assets and compare their hashes.
+7. Push the reviewed changes to main. Actions creates the version tag and
+   publishes the checksummed artifact with the matching three-language notes.
+   Download the published assets and compare their hashes.
 8. Verify GitHub Actions. Add only evidence actually collected to the release notes.
    Update HANDOFF, WORKLOG and private machine notes; run `tools/handoff_snapshot.py`.
 
-The workflow builds an installer artifact; it does not automatically publish or change
-repository visibility. No code-signing key is configured. Native binary builds are
+The workflow publishes only after checks pass. Repository visibility stays unchanged.
+No code-signing key is configured. Native binary builds are
 not promised to be byte-for-byte reproducible; BUILD.json records source and tool versions.
 
 Local historical development branches may contain private context. The first shared

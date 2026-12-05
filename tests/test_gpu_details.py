@@ -81,12 +81,8 @@ def test_cache_refresh_and_get():
 
 
 def test_gpu_details_fast_return_when_no_smi(monkeypatch):
-    calls = []
-    def mock_runner(args):
-        calls.append(args)
-        return ""
     monkeypatch.setattr(gd, "find_nvidia_smi", lambda: None)
-    cache = gd.GpuDetailsCache(runner=mock_runner)
+    cache = gd.GpuDetailsCache()
     assert cache.refresh() is False
-    assert len(calls) == 0
+    assert cache.error is None
 

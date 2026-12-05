@@ -21,7 +21,24 @@ function Run-Setup([string]$language, [string]$log) {
     $p = Start-Process -FilePath $Installer -ArgumentList $args -WindowStyle Hidden -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Setup failed: $($p.ExitCode)" }
 }
-Run-Setup 'en' 'install-en'
+$external = @()
+try {
+    foreach ($name in @('llama-server', 'llama-swap')) {
+        $testExe = Join-Path $testRoot "$name.exe"
+        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32/cmd.exe') -Destination $testExe
+        $external += Start-Process -FilePath $testExe -ArgumentList '/d /c ping -t 127.0.0.1 > nul' -WindowStyle Hidden -PassThru
+    }
+    Run-Setup 'en' 'install-en'
+    foreach ($process in $external) {
+        if ($process.HasExited) { throw "Setup terminated an unrelated process: $($process.Id)" }
+    }
+    $report.externalProcessesPreserved = 'passed'
+} finally {
+    foreach ($process in $external) {
+        if (-not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+        $process.Dispose()
+    }
+}
 $exe = Join-Path $appDir 'LocalAgentAIStation.exe'
 if (-not (Test-Path $exe) -or -not (Test-Path $key)) { throw 'Installation or registration missing.' }
 $report.install = 'passed'

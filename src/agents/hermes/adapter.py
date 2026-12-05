@@ -47,8 +47,9 @@ class HermesAdapter(AgentRuntimeAdapter):
 
     def get_config_locations(self, workspace=None):
         explicit = self.settings.get('home') or os.environ.get('HERMES_HOME')
-        candidates = [Path(explicit)] if explicit else [local_appdata() / 'hermes', Path.home() / '.hermes']
-        primary = next((p for p in candidates if (p / 'config.yaml').exists()), candidates[0])
+        candidates = [Path(explicit).expanduser()] if explicit else [local_appdata() / 'hermes', Path.home() / '.hermes']
+        existing = next((p for p in candidates if p.is_dir()), candidates[0])
+        primary = next((p for p in candidates if (p / 'config.yaml').exists()), existing)
         return Result(Support.SUPPORTED, data={'user': str(primary / 'config.yaml'),
             'alternatives': [str(p / 'config.yaml') for p in candidates if p != primary and (p / 'config.yaml').exists()],
             'skills': str(primary / 'skills'), 'memory': str(primary / 'memories'),
