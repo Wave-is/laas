@@ -1,6 +1,5 @@
 """Tray menu and preferences; all actions return to the Tk event queue."""
 import logging
-import queue
 import threading
 import customtkinter as ctk
 from ..config import config
@@ -51,18 +50,7 @@ class TrayControls:
 
     def _enqueue_tray(self, action, value=None):
         # Called by pystray's thread: no Tk or model/driver operations here.
-        try:
-            self.events.put_nowait(('tray_action', (action, value), None))
-        except queue.Full:
-            # Under load, drop the oldest event (e.g. stale telemetry) to prioritize user interaction
-            try:
-                self.events.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self.events.put_nowait(('tray_action', (action, value), None))
-            except queue.Full:
-                logging.getLogger(__name__).warning('Tray action queue is busy: %s', action)
+        self.events.put_nowait(('tray_action', (action, value), None))
 
     def _tray_menu(self):
         import pystray
@@ -121,7 +109,7 @@ class TrayControls:
 
     def _tray_status_text(self):
         if self.busy:
-            return tr('Выполняется действие…')
+            return self.busy_label + '…' if self.busy_label else tr('Выполняется действие…')
         if not self.ready_model_names:
             return tr('Модель: не загружена')
         return tr('Модель: {names}', names=', '.join(self.ready_model_names))

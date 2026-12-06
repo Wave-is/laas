@@ -105,7 +105,7 @@ class GpuControls:
                 return gpu_mode_manager.preview_gpu_plan(id)
             except Exception as exc:
                 return {'Success': False, 'Message': str(exc)}
-        self.worker(preview, self._gpu_plan_ready)
+        self.worker(preview, self._gpu_plan_ready, label=tr('Проверка режимов GPU'))
 
     def _gpu_plan_ready(self, preview):
         if 'Plan' not in preview:

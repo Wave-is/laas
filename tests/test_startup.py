@@ -150,6 +150,7 @@ def test_worker_force_allows_emergency_stop_when_busy():
     center = Mock(spec=ControlCenter)
     center.busy = True
     center.busy_label = 'slow action'
+    center.pending_actions = {}
     center.controls = []
     center.events = MagicMock()
     center.status_label = MagicMock()

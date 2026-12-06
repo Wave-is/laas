@@ -36,12 +36,46 @@ def test_strict_hardware_transport_is_enforced(requirement):
 def test_ui_callback_error_does_not_stop_telemetry_queue():
     from src.ui.control_center import ControlCenter
     events = queue.Queue()
-    events.put(('result', {}, Mock(side_effect=ValueError('bad event'))))
+    token = object()
+    callback = Mock(side_effect=ValueError('bad event'))
+    events.put(('result', (token, {}), callback))
     app = SimpleNamespace(events=events, stop_event=threading.Event(), busy=True,
+        pending_actions={token: 'test'}, controls=[], _refresh_agent_launch_states=Mock(),
         status_label=Mock(), after=Mock(), _drain_events=Mock())
+    app._update_worker_state = lambda: ControlCenter._update_worker_state(app)
     ControlCenter._drain_events(app)
+    callback.assert_called_once_with({})
     assert not app.busy
     app.after.assert_called_once_with(100, app._drain_events)
+
+
+def test_tray_gpu_action_runs_confirmation_only_when_idle():
+    from src.ui.control_center import ControlCenter
+    app = SimpleNamespace(busy=True, status_label=Mock(), _preview_gpu=Mock())
+    ControlCenter._dispatch_tray(app, 'gpu', 'gpu-all-tcc')
+    app._preview_gpu.assert_not_called()
+    app.busy = False
+    ControlCenter._dispatch_tray(app, 'gpu', 'gpu-all-tcc')
+    app._preview_gpu.assert_called_once_with('gpu-all-tcc')
+
+
+def test_tray_flood_does_not_drop_worker_results_or_clear_other_action():
+    from src.ui.control_center import ControlCenter
+    from src.ui.tray_controls import TrayControls
+    first, second = object(), object()
+    app = SimpleNamespace(events=queue.Queue(), stop_event=threading.Event(), busy=True,
+        pending_actions={first: 'GPU', second: 'Stop'}, controls=[], _refresh_agent_launch_states=Mock(),
+        status_label=Mock(), after=Mock(), _drain_events=Mock(), _dispatch_tray=Mock())
+    app._update_worker_state = lambda: ControlCenter._update_worker_state(app)
+    app.events.put(('result', (second, {'Success': True}), None))
+    for _ in range(40):
+        TrayControls._enqueue_tray(app, 'gpu', 'gpu-all-tcc')
+    ControlCenter._drain_events(app)
+    assert app.busy and app.busy_label == 'GPU'
+    app.events.put(('result', (first, {'Success': True}), None))
+    while not app.events.empty():
+        ControlCenter._drain_events(app)
+    assert not app.busy
 
 
 def test_stopping_backend_model_is_not_reported_as_active():

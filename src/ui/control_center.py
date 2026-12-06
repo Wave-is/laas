@@ -133,7 +133,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             except Exception:
                 pass
         self._set_window_icon()
-        self.events = queue.Queue(maxsize=30)
+        self.events = queue.Queue()
+        self.pending_actions = {}
         self.stop_event = threading.Event()
         self.controller = StationController()
         self.topology = None
@@ -183,7 +184,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         self.protocol('WM_DELETE_WINDOW', self.hide_to_tray)
         self.after(50, self._set_window_icon)
         self.after(100, self._drain_events)
-        self.worker(self.controller.discover_agents, self._agents_discovered)
+        self.worker(self.controller.discover_agents, self._agents_discovered, label=tr('Поиск агентов'))
         threading.Thread(target=self._poll, daemon=True).start()
         if not no_tray:
             self._create_tray()
@@ -955,21 +956,27 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         if self.busy and not force:
             self.status_label.configure(text=tr('Дождитесь завершения: {action}.', action=self.busy_label), text_color=MUTED)
             return
-        self.busy = True
         label_text = str(label) if label else ''
-        self.busy_label = label_text or tr('текущее действие')
-        self._refresh_agent_launch_states()
-        for control in self.controls:
-            if control.winfo_exists():
-                control.configure(state='disabled')
-        self.status_label.configure(text=(label_text + '…') if label_text else tr('Выполняется…'), text_color=MUTED)
+        token = object()
         def work():
             try:
-                self.events.put(('result', action(), callback))
+                self.events.put(('result', (token, action()), callback))
             except Exception as exc:
                 logging.getLogger(__name__).exception('Action failed: %s', label_text)
-                self.events.put(('result', {'Success': False, 'Message': ((label_text + ': ') if label_text else tr('Ошибка: ')) + str(exc)}, None))
+                self.events.put(('result', (token, {'Success': False, 'Message':
+                    ((label_text + ': ') if label_text else tr('Ошибка: ')) + str(exc)}), None))
         threading.Thread(target=work, daemon=True).start()
+        self.pending_actions[token] = label_text or tr('текущее действие')
+        self._update_worker_state()
+        self.status_label.configure(text=(label_text + '…') if label_text else tr('Выполняется…'), text_color=MUTED)
+
+    def _update_worker_state(self):
+        self.busy = bool(self.pending_actions)
+        self.busy_label = next(reversed(self.pending_actions.values()), '')
+        for control in self.controls:
+            if control.winfo_exists():
+                control.configure(state='disabled' if self.busy else 'normal')
+        self._refresh_agent_launch_states()
 
     def _poll(self):
         while not self.stop_event.is_set():
@@ -1030,7 +1037,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                         self._last_update_check = now
                         update_manager.check_updates(background=True)
             except Exception as exc:
-                if not self.events.full():
+                if self.events.qsize() < 2:
                     self.events.put(('poll_error', str(exc), None))
             self.stop_event.wait(max(2, config.get('poll_interval_sec', 3)))
 
@@ -1078,10 +1085,9 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                 if kind == 'telemetry':
                     latest_telemetry = value
                 elif kind == 'result':
-                    self.busy = False
-                    for control in getattr(self, 'controls', ()):
-                        if hasattr(control, 'winfo_exists') and control.winfo_exists():
-                            control.configure(state='normal')
+                    token, value = value
+                    self.pending_actions.pop(token)
+                    self._update_worker_state()
                     if callback:
                         self.status_label.configure(text=result_message(value)[:400] if value.get('Message') else '',
                             text_color=ACCENT if value.get('Success', True) else '#f8ad88')
@@ -1112,7 +1118,6 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             if latest_telemetry is not None:
                 self._update_telemetry(*latest_telemetry)
         except Exception as exc:
-            self.busy = False
             logging.getLogger(__name__).exception('UI event failed')
             if not self.stop_event.is_set():
                 self.status_label.configure(text=tr('Ошибка: ') + str(exc)[:140], text_color='#f8ad88')
@@ -1299,6 +1304,17 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             self.worker(gpu_mode_manager.stop_backend, label=tr('Остановка сервера моделей'), force=True)
         elif self.busy:
             self.status_label.configure(text=tr('Дождитесь завершения текущего действия.'))
+        elif action == 'gpu':
+            self._preview_gpu(value)
+        elif action == 'runtime':
+            self._select_runtime(value)
+        elif action == 'frontend':
+            self.restore_window()
+            self._launch_frontend(value)
+        elif action == 'install':
+            self.worker(lambda: self.controller.open_installation_page(value))
+        elif action == 'backend_start':
+            self.worker(gpu_mode_manager.start_backend, label=tr('Запуск сервера моделей'))
         elif action.startswith('service_'):
             self._service_action(action.removeprefix('service_'), value)
         elif action == 'tray_style':
@@ -1313,17 +1329,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
 
     def call_in_ui(self, function):
         """Run function on the Tk thread; safe to call from poll hooks and worker threads."""
-        try:
-            self.events.put_nowait(('call', function, None))
-        except queue.Full:
-            try:
-                self.events.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self.events.put_nowait(('call', function, None))
-            except queue.Full:
-                logging.getLogger(__name__).warning('UI event queue is full; call dropped')
+        self.events.put_nowait(('call', function, None))
 
     def _notify_watchdog_stop(self):
         """Tell watchdog a server stop is intentional so it does not auto-restart."""

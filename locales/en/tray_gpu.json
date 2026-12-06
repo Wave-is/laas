@@ -59,6 +59,7 @@
   "режим неизвестен": "mode unknown",
   " · отложенный режим: {mode}": " · pending mode: {mode}",
   "Переключение режимов GPU": "Switching GPU modes",
+  "Проверка режимов GPU": "Checking GPU modes",
   "Перед переключением завершите задачи агентов. Station выгрузит модель и остановит сервер моделей llama-swap, если запускала его сама. Если драйвер потребует перезагрузку, приложение сообщит об этом.": "Finish agent tasks before switching. Station will unload the model and stop the llama-swap model server if it started it. If the driver requires a restart, the app will tell you.",
   "Дождитесь завершения: {action}.": "Wait for this to finish: {action}.",
   "Подтверждение переключения GPU снова включено": "GPU switch confirmation is enabled again",
