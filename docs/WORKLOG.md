@@ -1,5 +1,26 @@
 # Work log
 
+## 2026-12-10 — Удаление лишнего HTTP/SSE-прокси телеметрии `seppia`
+
+1. **Прямое подключение к `seppia.exe` (`src/process_manager.py`, `src/engines/seppia.py`, `src/profiles_schema.py`, `src/validation.py`, `src/model_backend.py`)**:
+   - Удалён `src/engines/seppia_proxy.py`, поле `seppia_telemetry_compat` и элемент управления `Telemetry compat` из `ModelDialog` (`src/ui/pages/model_dialogs.py`) и каталогов `locales/en/`, `locales/uk/`.
+   - `ProcessManager.start_seppia()` снова запускает `seppia.exe` напрямую на выбранном `host:port` профиля без промежуточного прокси.
+   - Парсинг логов `seppia` (`reused=`, `prefilled=`, `accept=`, `tok_s=`, `cache_hit_pct`) и отображение метрик в Dashboard и Tray сохранены.
+   - Проверка: `python -m pytest -q` — `313 passed in 77.06s`.
+
+## 2026-12-10 — Автономный релиз v0.2.0-beta.34 (Latest) и прокси телеметрии `seppia`
+
+1. **Прокси телеметрии и живые метрики (`src/engines/seppia_proxy.py`, `src/engines/seppia.py`, `src/process_manager.py`, `src/ui/`)**:
+   - Добавлен параметр профиля `seppia_telemetry_compat` (`auto` | `on` | `off`, по умолчанию `auto`).
+   - В `auto`/`on` `seppia.exe` запускается на внутреннем свободном порту, а `SeppiaTelemetryProxy` слушает порт профиля, стримит SSE без буферизации, парсит stdout (`reused=`, `prefilled=`, `accept=`, `tok_s=`) и неразрушающим образом дополняет `timings.predicted_per_second` и `usage.prompt_tokens_details.cached_tokens`.
+   - Живые `tok/s`, `TTFT` и `% cache hit` отображаются в Dashboard и Tray.
+
+2. **Автономная упаковка движков и публикация на GitHub (`AGENTS.md`, `tools/fetch_engines.py`, `build_installer.ps1`, `tools/publish_release.py`)**:
+   - Зафиксировано правило автономных сборок с полным комплектом актуальных движков и публикацией с `prerelease: False` и `make_latest: 'true'`.
+   - `tools/fetch_engines.py` скачал `seppia v0.5.0-empatra.1` (`seppia.exe` + `cublasLt64_13.dll`); проверкой `seppia.exe serve --help-all` подтверждена команда `serve <MODEL>`.
+   - Полная сборка `build_installer.ps1`: 314 тестов `pytest` пройдены, 10 проверок C# helper пройдены, собран `LocalAgentAIStation-0.2.0-beta.34-Setup-x64.exe` (1 069 997 494 байт, коммит `c7150dfd7ff69108a426a2f2b73d3e39882b8009`, `SHA256: 1812edefe2d742d5528a941141e774ddd74fa4ffd18032f57aa0d8d8ed77ce4c`).
+   - Опубликован GitHub Release `v0.2.0-beta.34` (ID `476986323`, Latest) со всеми 5 артефактами; `releases/latest` и `src.app_updates.check('0.2.0-beta.33')` подтверждают `v0.2.0-beta.34`.
+
 ## 2026-12-10 — Интеграция инференс-движка seppia
 
 1. **Схема профиля и валидация (`src/profiles_schema.py`, `src/validation.py`, `src/model_library.py`)**:

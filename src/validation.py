@@ -48,8 +48,6 @@ def validate_registry(filename, rows, *, strict=True, unknown_fields=None):
                 raise ValueError(tr('Недопустимое значение seppia_drafter'))
             if row.get('seppia_vision_mode', 'off') not in ('off', 'auto', 'on'):
                 raise ValueError(tr('Недопустимое значение seppia_vision_mode'))
-            if row.get('seppia_telemetry_compat', 'auto') not in ('auto', 'on', 'off'):
-                raise ValueError(tr('Недопустимое значение seppia_telemetry_compat'))
             for key in ('seppia_temperature', 'seppia_top_p'):
                 if key in row:
                     val = row[key]

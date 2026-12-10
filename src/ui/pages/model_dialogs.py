@@ -282,11 +282,6 @@ class ModelDialog:
         self.seppia_indexer_entry = entry(row, str(profile.seppia_indexer_budget if profile else 1024), width=90)
         ctk.CTkLabel(row, text='MB', text_color=MUTED).pack(side='left')
 
-        row = field_row(self.seppia_frame, tr('Telemetry compat'))
-        self.seppia_telemetry_combo = combo(row, seppia_engine.SEPPIA_TELEMETRY_MODES,
-                                            getattr(profile, 'seppia_telemetry_compat', 'auto') if profile else 'auto', width=120)
-        ctk.CTkLabel(row, text=tr('прокси для tok/s и cached_tokens в клиентах (auto/on/off)'), text_color=MUTED).pack(side='left')
-
         self.seppia_ram_label = ctk.CTkLabel(self.seppia_frame, text='', text_color=WARNING, anchor='w', justify='left', wraplength=760)
         self.seppia_ram_label.pack(fill='x', padx=20, pady=(4, 6))
 
@@ -508,7 +503,6 @@ class ModelDialog:
             'seppia_top_p': float(top_p_raw) if top_p_raw else 0.95,
             'seppia_qcache_dir': self.seppia_qcache_entry.get().strip(),
             'seppia_indexer_budget': int(idx_raw) if idx_raw.isdigit() else 1024,
-            'seppia_telemetry_compat': self.seppia_telemetry_combo.get() or 'auto',
         }
 
     def _draft(self, estimate=None):

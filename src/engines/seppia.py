@@ -18,7 +18,6 @@ SEPPIA_VRAM_BUDGETS = ('auto', '6gb', '8gb', '12gb', '16gb', '24gb', 'off')
 SEPPIA_KV_QUANTS = ('seal2', 'seal3', 'seal4', 'fp8', 'int8', 'bf16')
 SEPPIA_DRAFTERS = ('none', 'auto', 'mtp', 'dflash2', 'dspark', 'hybrid')
 SEPPIA_VISION_MODES = ('off', 'auto', 'on')
-SEPPIA_TELEMETRY_MODES = ('auto', 'on', 'off')
 
 SEPPIA_PRESETS = {
     'vram_8gb': {
@@ -223,7 +222,7 @@ def resolve_qcache_dir(profile, exe_path=None):
     return fallback
 
 
-def build_seppia_command(profile, executable=None, weights_path=None, host_override=None, port_override=None):
+def build_seppia_command(profile, executable=None, weights_path=None):
     """Build (argv, env, warnings) for launching seppia.exe from a ModelProfile."""
     exe = find_seppia_executable(executable or getattr(profile, 'seppia_executable', ''))
     if not exe or not exe.is_file():
@@ -238,8 +237,8 @@ def build_seppia_command(profile, executable=None, weights_path=None, host_overr
     drafter = (getattr(profile, 'seppia_drafter', 'none') or 'none').strip().lower()
     drafter_dir = validate_drafter(drafter, getattr(profile, 'seppia_drafter_path', ''))
 
-    host = (host_override or getattr(profile, 'seppia_host', '127.0.0.1') or '127.0.0.1').strip()
-    port = int(port_override if port_override is not None else (getattr(profile, 'seppia_port', 8080) or 8080))
+    host = (getattr(profile, 'seppia_host', '127.0.0.1') or '127.0.0.1').strip()
+    port = int(getattr(profile, 'seppia_port', 8080) or 8080)
     device = int(getattr(profile, 'seppia_device', 0) or 0)
     ctx_val = 'auto' if getattr(profile, 'seppia_ctx_auto', False) else str(int(profile.context or 131072))
     kv_quant = (getattr(profile, 'seppia_kv_quant', 'seal2') or 'seal2').strip().lower()

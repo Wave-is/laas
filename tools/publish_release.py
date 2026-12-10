@@ -60,20 +60,17 @@ def main():
         'name': f'Local Agent AI Station {VERSION}',
         'body': (
             '### English\n'
-            'Added full support for the `seppia` inference engine (including `empatraai/seppia` with `--vram-budget`), '
-            'GPU quick presets, 2-shard GGUF and `dflash2` validation, system RAM / WSL warnings, '
-            'background process lifecycle with safe `llama-swap` ↔ `seppia` switching, Qwen Code sync, '
-            'and Dashboard/Tray status telemetry.\n\n'
+            'Simplified `seppia` integration to connect directly to `seppia.exe` on the configured profile port '
+            '(removed the redundant HTTP/SSE telemetry proxy while keeping live log telemetry for `tok/s` and prefix cache hit % in Dashboard/Tray). '
+            'Includes the full autonomous engine suite (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`, and CUDA runtime DLLs).\n\n'
             '### Русский\n'
-            'Добавлена полноценная поддержка инференс-движка `seppia` (включая форк `empatraai/seppia` с `--vram-budget`), '
-            'быстрые пресеты под видеокарты, проверка 2-шардовых GGUF и `dflash2`, предупреждение о нехватке RAM / `vmmemWSL`, '
-            'управление жизненным циклом и безопасное переключение `llama-swap` ↔ `seppia`, синхронизация с Qwen Code, '
-            'а также отображение статуса в Dashboard и Tray.\n\n'
+            'Упрощена интеграция `seppia`: `seppia.exe` теперь запускается напрямую на порту профиля '
+            '(удалён лишний HTTP/SSE-прокси телеметрии, при этом живые метрики `tok/s` и `% cache hit` из логов `seppia` в Dashboard/Tray сохранены). '
+            'Автономная сборка включает полный набор движков (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1` и CUDA runtime DLL).\n\n'
             '### Українська\n'
-            'Додано повноцінну підтримку рушія інференсу `seppia` (включно з форком `empatraai/seppia` із `--vram-budget`), '
-            'швидкі пресети під відеокарти, перевірку 2-шардових GGUF і `dflash2`, попередження про нестачу RAM / `vmmemWSL`, '
-            'керування життєвим циклом і безпечне перемикання `llama-swap` ↔ `seppia`, синхронізацію з Qwen Code, '
-            'а також відображення статусу в Dashboard і Tray.'
+            'Спрощено інтеграцію `seppia`: `seppia.exe` тепер запускається напряму на порті профілю '
+            '(видалено зайвий HTTP/SSE-проксі телеметрії, при цьому живі метрики `tok/s` і `% cache hit` з логів `seppia` в Dashboard/Tray збережено). '
+            'Автономна збірка містить повний набір рушіїв (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1` і CUDA runtime DLL).'
         ),
         'draft': False,
         'prerelease': False,

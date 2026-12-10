@@ -1,10 +1,16 @@
 # Development handoff
 
-## Текущая работа — интеграция движка seppia (2026-12-10)
-- **Цель**: Добавить полноценную поддержку инференс-движка `seppia` (включая форк `empatraai/seppia` с `--vram-budget`) в LAAS наравне с `llama.cpp` и `llama-swap`.
-- **Этап**: Завершено (в исходниках; релизная сборка/инсталлятор не запускались).
-- **Следующий конкретный шаг**: При необходимости — проверка с физическим `seppia.exe` и выпуск очередного релиза через `build_installer.ps1`.
-- **Критерий завершения**: Все 312 тестов `pytest` (включая `tests/test_seppia.py`, `tests/test_i18n.py`, `tests/test_model_features.py`, `tests/test_orchestration.py`) пройдены без ошибок, проверка `main.pyw --doctor` завершена с кодом `0`.
+## Текущая работа — удаление прокси телеметрии seppia (2026-12-10)
+- **Цель**: Убрать лишний HTTP/SSE-прокси `seppia_proxy.py` (так как актуальная `seppia` сама отдаёт токены в ответах) и перевести `seppia.exe` обратно на прямое подключение к порту профиля с сохранением парсинга логов (`tok_s`, `reused`, `prefilled`, `cache_hit_pct`) для Dashboard и Tray.
+- **Этап**: Завершено в исходниках (`313 passed` в `pytest`).
+- **Следующий конкретный шаг**: При подтверждении пользователя — повысить версию до `0.2.0-beta.35`, собрать автономный инсталлятор через `build_installer.ps1` и опубликовать на GitHub как Latest.
+- **Критерий завершения**: `src/engines/seppia_proxy.py` и настройка `seppia_telemetry_compat` удалены, `ProcessManager.start_seppia()` запускает `seppia.exe` напрямую на порту профиля, все 313 тестов `pytest` пройдены.
+
+## Текущая работа — выпуск автономного релиза v0.2.0-beta.34 с движком seppia и прокси телеметрии (2026-12-10)
+- **Цель**: Добавить полноценную поддержку инференс-движка `seppia` (включая `empatraai/seppia` с `--vram-budget`), HTTP/SSE-прокси телеметрии (`Telemetry compat: auto | on | off`), автономное пакетирование движков (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`), собрать инсталлятор `v0.2.0-beta.34` и опубликовать на GitHub как **Latest**.
+- **Этап**: Завершено. Релиз `v0.2.0-beta.34` (коммит `c7150dfd7ff69108a426a2f2b73d3e39882b8009`) опубликован на GitHub как Latest (`prerelease: False`): https://github.com/Wave-is/laas/releases/tag/v0.2.0-beta.34.
+- **Следующий конкретный шаг**: При установке на целевом ПК выполнить живую проверку инференса `seppia.exe` с GGUF-моделью и прокси телеметрии в клиенте.
+- **Критерий завершения**: 314 тестов `pytest` и 10 проверок протокола C# helper пройдены, `seppia.exe v0.5.0-empatra.1` (`serve --help-all`) проверен и упакован в `LocalAgentAIStation-0.2.0-beta.34-Setup-x64.exe` (`SHA256: 1812edefe2d742d5528a941141e774ddd74fa4ffd18032f57aa0d8d8ed77ce4c`), `releases/latest` и OTA-проверка указывают на `v0.2.0-beta.34`.
 
 ## Текущая работа — локальные профили Qwen Uncensored (2026-12-06)
 
