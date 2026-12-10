@@ -211,5 +211,7 @@
   "Недопустимое значение seppia_kv_quant": "Неприпустиме значення seppia_kv_quant",
   "Недопустимое значение seppia_drafter": "Неприпустиме значення seppia_drafter",
   "Недопустимое значение seppia_vision_mode": "Неприпустиме значення seppia_vision_mode",
+  "Недопустимое значение seppia_telemetry_compat": "Неприпустиме значення seppia_telemetry_compat",
+  "Не удалось запустить прокси телеметрии seppia на порту {port}: {error}": "Не вдалося запустити проксі телеметрії seppia на порту {port}: {error}",
   "{key}: нужно неотрицательное число": "{key}: потрібне невід'ємне число"
 }

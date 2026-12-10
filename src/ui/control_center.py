@@ -1233,9 +1233,24 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             lines.append(tr('Готов за: {elapsed}', elapsed=seppia_st['ready_in']))
         if seppia_st.get('pinned_layers') is not None:
             lines.append(tr('Слоёв в pinned RAM: {count}', count=seppia_st['pinned_layers']))
+        live_line = self._format_seppia_live_metrics(info)
+        if live_line:
+            lines.append(live_line)
         if info.get('loading'):
             lines.append(tr('Загружается модель: {models}', models=', '.join(info['loading'])))
         self.server_detail_label.configure(text='\n'.join(lines))
+
+    @staticmethod
+    def _format_seppia_live_metrics(info):
+        live = (info or {}).get('live_metrics') or {}
+        parts = []
+        if live.get('tok_s') is not None:
+            parts.append(f"{live['tok_s']:.1f} tok/s")
+        if live.get('ttft_ms') is not None:
+            parts.append(f"TTFT {int(round(live['ttft_ms']))} ms")
+        if live.get('cache_hit_pct') is not None:
+            parts.append(f"cache {live['cache_hit_pct']:.1f}%")
+        return ' · '.join(parts)
 
     def _update_dashboard(self, top, backend, running, sys_metrics=None):
         value, detail = self.dashboard_stats['backend']
@@ -1249,6 +1264,9 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         if backend or info.get('starting'):
             lines = [f"{engine_name} · {info.get('listen') or info.get('url', model_server.local_url()).removeprefix('http://')}"]
             lines[0] += f' · PID {info["pid"]}' if info.get('pid') else ''
+            live_line = self._format_seppia_live_metrics(info)
+            if live_line:
+                lines.append(live_line)
             if info.get('lan_urls'):
                 lines.append(tr('Сеть: {addresses}', addresses=', '.join(u.removeprefix('http://').removesuffix('/v1') for u in info['lan_urls'])))
             detail.configure(text='\n'.join(lines))

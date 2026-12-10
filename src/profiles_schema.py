@@ -141,6 +141,7 @@ class ModelProfile:
     seppia_top_p: float = 0.95
     seppia_qcache_dir: str = ""
     seppia_indexer_budget: int = 1024
+    seppia_telemetry_compat: str = "auto"
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

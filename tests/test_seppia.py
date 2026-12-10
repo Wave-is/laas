@@ -7,6 +7,7 @@ import pytest
 
 from src.agents.qwen_code.adapter import QwenCodeAdapter
 from src.engines import seppia
+from src.engines.seppia_proxy import SeppiaTelemetryProxy, augment_chat_payload, find_free_port
 from src.gpu_modes import ProfileExecutionManager
 from src.hardware_topology import GpuDeviceInfo, HardwareTopology
 from src.process_manager import ProcessManager
@@ -274,3 +275,113 @@ def test_validate_registry_accepts_seppia_profile():
     rows = validate_registry('model_profiles.yaml', [p.to_dict()])
     assert len(rows) == 1
     assert len(seppia.SEPPIA_PRESETS) == 3
+
+
+def test_parse_seppia_log_prefix_cache_and_augment_payload():
+    parsed = seppia.parse_seppia_log(
+        'ready in 20.1s\n[req] reused=1500 prefilled=500 accept=3.2/4 tok_s=58.4\n'
+    )
+    assert parsed['reused'] == 1500
+    assert parsed['prefilled'] == 500
+    assert parsed['accept'] == '3.2/4'
+    assert parsed['tok_s'] == 58.4
+    assert parsed['cache_hit_pct'] == 75.0
+
+    # Inject missing telemetry
+    missing = {'id': '1', 'choices': [], 'usage': {'prompt_tokens': 2000, 'completion_tokens': 40}}
+    augment_chat_payload(missing, tok_s=58.4, reused=1500, prefilled=500)
+    assert missing['timings']['predicted_per_second'] == 58.4
+    assert missing['usage']['prompt_tokens_details']['cached_tokens'] == 1500
+
+    # Non-destructive rule: preserve upstream non-zero values if future seppia populates them
+    present = {
+        'id': '2',
+        'choices': [],
+        'timings': {'predicted_per_second': 99.1},
+        'usage': {'prompt_tokens': 2000, 'prompt_tokens_details': {'cached_tokens': 1800}},
+    }
+    augment_chat_payload(present, tok_s=58.4, reused=1500, prefilled=500)
+    assert present['timings']['predicted_per_second'] == 99.1
+    assert present['usage']['prompt_tokens_details']['cached_tokens'] == 1800
+
+
+def test_seppia_telemetry_proxy_sse_and_json():
+    import http.server
+    import threading
+    import urllib.request
+
+    class FakeSeppiaHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            length = int(self.headers.get('Content-Length') or 0)
+            req = json.loads(self.rfile.read(length).decode('utf-8'))
+            if req.get('stream'):
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                chunks = [
+                    'data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi"}}]}\n\n',
+                    'data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"!"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":10}}\n\n',
+                    'data: [DONE]\n\n',
+                ]
+                for c in chunks:
+                    self.wfile.write(c.encode('utf-8'))
+                    self.wfile.flush()
+            else:
+                body = json.dumps({
+                    'id': 'c2',
+                    'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': 'ok'}}],
+                    'usage': {'prompt_tokens': 1000, 'completion_tokens': 5},
+                }).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+    upstream_port = find_free_port()
+    proxy_port = find_free_port(exclude_port=upstream_port)
+    upstream = http.server.ThreadingHTTPServer(('127.0.0.1', upstream_port), FakeSeppiaHandler)
+    t_up = threading.Thread(target=upstream.serve_forever, daemon=True)
+    t_up.start()
+
+    proxy = SeppiaTelemetryProxy(
+        '127.0.0.1', proxy_port, '127.0.0.1', upstream_port,
+        log_metrics_fn=lambda: {'reused': 800, 'prefilled': 200, 'tok_s': 64.5, 'cache_hit_pct': 80.0, 'accept': '3.0/4'},
+    )
+    proxy.start()
+    try:
+        # 1. Non-streaming JSON request
+        req_json = urllib.request.Request(
+            f'http://127.0.0.1:{proxy_port}/v1/chat/completions',
+            data=json.dumps({'model': 'm', 'messages': [], 'stream': False}).encode('utf-8'),
+            headers={'Content-Type': 'application/json'},
+        )
+        with urllib.request.urlopen(req_json, timeout=5) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+        assert data['timings']['predicted_per_second'] == 64.5
+        assert data['usage']['prompt_tokens_details']['cached_tokens'] == 800
+
+        # 2. Streaming SSE request
+        req_sse = urllib.request.Request(
+            f'http://127.0.0.1:{proxy_port}/v1/chat/completions',
+            data=json.dumps({'model': 'm', 'messages': [], 'stream': True}).encode('utf-8'),
+            headers={'Content-Type': 'application/json'},
+        )
+        with urllib.request.urlopen(req_sse, timeout=5) as resp:
+            raw_sse = resp.read().decode('utf-8')
+        assert 'data: [DONE]' in raw_sse
+        assert '"cached_tokens": 800' in raw_sse
+        assert '"predicted_per_second":' in raw_sse
+
+        metrics = proxy.get_metrics()
+        assert metrics['cache_hit_pct'] == 80.0
+        assert metrics['reused'] == 800
+        assert metrics['tok_s'] is not None
+    finally:
+        proxy.stop()
+        upstream.shutdown()
+        upstream.server_close()
+

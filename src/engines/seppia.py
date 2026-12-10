@@ -18,6 +18,7 @@ SEPPIA_VRAM_BUDGETS = ('auto', '6gb', '8gb', '12gb', '16gb', '24gb', 'off')
 SEPPIA_KV_QUANTS = ('seal2', 'seal3', 'seal4', 'fp8', 'int8', 'bf16')
 SEPPIA_DRAFTERS = ('none', 'auto', 'mtp', 'dflash2', 'dspark', 'hybrid')
 SEPPIA_VISION_MODES = ('off', 'auto', 'on')
+SEPPIA_TELEMETRY_MODES = ('auto', 'on', 'off')
 
 SEPPIA_PRESETS = {
     'vram_8gb': {
@@ -68,6 +69,10 @@ SEPPIA_PRESETS = {
 
 _READY_RE = re.compile(r'\bready\s+in\s+([^\r\n]+)', re.I)
 _PINNED_LAYERS_RE = re.compile(r'(\d+)\s+layers?\s+(?:in|to|on)\s+pinned(?:\s+host)?\s+ram', re.I)
+_REUSED_RE = re.compile(r'\breused=(\d+)\b')
+_PREFILLED_RE = re.compile(r'\bprefilled=(\d+)\b')
+_ACCEPT_RE = re.compile(r'\baccept=([^\s,;\r\n]+)')
+_TOK_S_RE = re.compile(r'\btok_s=([0-9]+(?:\.[0-9]+)?)')
 _ERROR_PATTERNS = (
     ('unsupported_ggml_type', re.compile(r'unsupported\s+ggml_type[^\r\n]*', re.I)),
     ('oom', re.compile(r'(?:out of memory|cuda\s+out\s+of\s+memory|failed to allocate[^\r\n]*)', re.I)),
@@ -218,7 +223,7 @@ def resolve_qcache_dir(profile, exe_path=None):
     return fallback
 
 
-def build_seppia_command(profile, executable=None, weights_path=None):
+def build_seppia_command(profile, executable=None, weights_path=None, host_override=None, port_override=None):
     """Build (argv, env, warnings) for launching seppia.exe from a ModelProfile."""
     exe = find_seppia_executable(executable or getattr(profile, 'seppia_executable', ''))
     if not exe or not exe.is_file():
@@ -233,8 +238,8 @@ def build_seppia_command(profile, executable=None, weights_path=None):
     drafter = (getattr(profile, 'seppia_drafter', 'none') or 'none').strip().lower()
     drafter_dir = validate_drafter(drafter, getattr(profile, 'seppia_drafter_path', ''))
 
-    host = (getattr(profile, 'seppia_host', '127.0.0.1') or '127.0.0.1').strip()
-    port = int(getattr(profile, 'seppia_port', 8080) or 8080)
+    host = (host_override or getattr(profile, 'seppia_host', '127.0.0.1') or '127.0.0.1').strip()
+    port = int(port_override if port_override is not None else (getattr(profile, 'seppia_port', 8080) or 8080))
     device = int(getattr(profile, 'seppia_device', 0) or 0)
     ctx_val = 'auto' if getattr(profile, 'seppia_ctx_auto', False) else str(int(profile.context or 131072))
     kv_quant = (getattr(profile, 'seppia_kv_quant', 'seal2') or 'seal2').strip().lower()
@@ -284,15 +289,35 @@ def build_seppia_command(profile, executable=None, weights_path=None):
 
 
 def parse_seppia_log(text):
-    """Extract readiness timing, pinned RAM layer count, and known error messages from seppia logs."""
+    """Extract readiness timing, pinned RAM layers, prefix-cache metrics, and known errors from seppia logs."""
     if not text:
-        return {'ready': False, 'ready_in': None, 'pinned_layers': None, 'errors': []}
+        return {
+            'ready': False, 'ready_in': None, 'pinned_layers': None, 'errors': [],
+            'reused': None, 'prefilled': None, 'accept': None, 'tok_s': None, 'cache_hit_pct': None,
+        }
     ready_match = None
     for match in _READY_RE.finditer(text):
         ready_match = match.group(1).strip()
     pinned_match = None
     for match in _PINNED_LAYERS_RE.finditer(text):
         pinned_match = int(match.group(1))
+    reused = None
+    for match in _REUSED_RE.finditer(text):
+        reused = int(match.group(1))
+    prefilled = None
+    for match in _PREFILLED_RE.finditer(text):
+        prefilled = int(match.group(1))
+    accept = None
+    for match in _ACCEPT_RE.finditer(text):
+        accept = match.group(1).strip()
+    tok_s = None
+    for match in _TOK_S_RE.finditer(text):
+        tok_s = float(match.group(1))
+    cache_hit_pct = None
+    if reused is not None and prefilled is not None and (reused + prefilled) > 0:
+        cache_hit_pct = round(100.0 * reused / (reused + prefilled), 1)
+    elif reused is not None and reused > 0:
+        cache_hit_pct = 100.0
     errors = []
     for _, pattern in _ERROR_PATTERNS:
         for match in pattern.finditer(text):
@@ -303,6 +328,11 @@ def parse_seppia_log(text):
         'ready': ready_match is not None,
         'ready_in': ready_match,
         'pinned_layers': pinned_match,
+        'reused': reused,
+        'prefilled': prefilled,
+        'accept': accept,
+        'tok_s': tok_s,
+        'cache_hit_pct': cache_hit_pct,
         'errors': errors[-5:],
     }
 

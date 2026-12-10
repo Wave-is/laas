@@ -6,6 +6,7 @@ from . import model_server
 from .supervisor import supervisor
 from .engines.llama_swap import LlamaSwapEngine
 from .engines.seppia import SeppiaEngine, build_seppia_command, find_seppia_executable, parse_seppia_log
+from .engines.seppia_proxy import SeppiaTelemetryProxy, find_free_port
 from .i18n import tr
 
 KEY = 'service:llama-swap'
@@ -18,11 +19,14 @@ def _result(success, message, **details):
 
 class ProcessManager:
     def __init__(self):
+        self._seppia_proxy = None
         self._seppia_meta = {
             'profile_id': None,
             'model_id': None,
             'host': '127.0.0.1',
             'port': 8080,
+            'internal_port': None,
+            'telemetry_compat': 'auto',
             'executable': '',
             'state': 'STOPPED',
         }
@@ -57,7 +61,16 @@ class ProcessManager:
         online = self.is_seppia_running(host, port) if online is None else online
         starting = bool(status['running'] and not online and self._seppia_meta.get('state') == 'STARTING')
         log_path = supervisor.records.get(SEPPIA_KEY, {}).get('log')
-        parsed = parse_seppia_log(supervisor.tail(SEPPIA_KEY, limit=8000)) if (status['running'] or log_path) else {}
+        parsed = parse_seppia_log(supervisor.tail(SEPPIA_KEY, limit=16000)) if (status['running'] or log_path) else {}
+        proxy_metrics = self._seppia_proxy.get_metrics() if self._seppia_proxy else {}
+        live_metrics = {
+            'tok_s': proxy_metrics.get('tok_s') if proxy_metrics.get('tok_s') is not None else parsed.get('tok_s'),
+            'ttft_ms': proxy_metrics.get('ttft_ms'),
+            'cache_hit_pct': proxy_metrics.get('cache_hit_pct') if proxy_metrics.get('cache_hit_pct') is not None else parsed.get('cache_hit_pct'),
+            'reused': proxy_metrics.get('reused') if proxy_metrics.get('reused') is not None else parsed.get('reused'),
+            'prefilled': proxy_metrics.get('prefilled') if proxy_metrics.get('prefilled') is not None else parsed.get('prefilled'),
+            'accept': proxy_metrics.get('accept') if proxy_metrics.get('accept') is not None else parsed.get('accept'),
+        }
         models = SeppiaEngine(url).list_models() if online else []
         model_id = self._seppia_meta.get('model_id')
         if not models and online and model_id:
@@ -81,6 +94,9 @@ class ProcessManager:
             'running_models': models,
             'loading': [model_id] if (starting and model_id) else [],
             'seppia_status': parsed,
+            'telemetry_compat': self._seppia_meta.get('telemetry_compat', 'auto'),
+            'proxy_active': self._seppia_proxy is not None,
+            'live_metrics': live_metrics,
         }
 
     def _listener_port(self, port):
@@ -231,19 +247,29 @@ class ProcessManager:
             server=model_server.SERVER_TITLE, pid=pid, error=result['message']))
 
     def start_seppia(self, profile):
-        """Start seppia.exe in background with CREATE_NO_WINDOW and poll GET /v1/models until ready."""
+        """Start seppia.exe in background with CREATE_NO_WINDOW and optional telemetry compat proxy."""
         host = (getattr(profile, 'seppia_host', '127.0.0.1') or '127.0.0.1').strip()
         port = int(getattr(profile, 'seppia_port', 8080) or 8080)
-        if self.is_seppia_running(host, port):
-            if not supervisor.status(SEPPIA_KEY)['owned']:
+        telemetry_compat = (getattr(profile, 'seppia_telemetry_compat', 'auto') or 'auto').strip().lower()
+        use_proxy = telemetry_compat in ('auto', 'on')
+
+        if self.is_seppia_running(host, port) or self._is_port_listening(port):
+            if not supervisor.status(SEPPIA_KEY)['owned'] and self._seppia_proxy is None:
                 pid = self._listener_port(port)[0]
                 return _result(False, tr('Порт {port} уже занят внешним процессом seppia{pid}. Остановите его перед запуском.',
                     port=port, pid=f' (PID {pid})' if pid else ''))
             stopped = self.stop_seppia()
             if not stopped['Success']:
                 return stopped
+
+        upstream_host = '127.0.0.1' if host in ('0.0.0.0', '::') else host
+        internal_port = find_free_port(upstream_host, exclude_port=port) if use_proxy else port
         try:
-            argv, env, warnings = build_seppia_command(profile)
+            argv, env, warnings = build_seppia_command(
+                profile,
+                host_override=upstream_host if use_proxy else host,
+                port_override=internal_port,
+            )
         except Exception as exc:
             self._seppia_meta['state'] = 'ERROR'
             return _result(False, str(exc))
@@ -253,11 +279,13 @@ class ProcessManager:
             'model_id': profile.backend_model_id,
             'host': host,
             'port': port,
+            'internal_port': internal_port if use_proxy else None,
+            'telemetry_compat': telemetry_compat,
             'executable': argv[0],
             'state': 'STARTING',
         }
         supervisor.start(SEPPIA_KEY, argv, cwd=str(Path(argv[0]).parent), env=env, visible=False)
-        engine = SeppiaEngine(f'http://{host}:{port}')
+        engine = SeppiaEngine(f'http://{upstream_host}:{internal_port}')
         timeout_sec = max(int(getattr(profile, 'startup_timeout', 240) or 240), 90)
         deadline = time.monotonic() + timeout_sec
         while time.monotonic() < deadline:
@@ -269,8 +297,20 @@ class ProcessManager:
                 err_detail = '; '.join(parsed.get('errors') or [])
                 if err_detail:
                     return _result(False, tr('seppia завершился с ошибкой: {error}. Журнал: {log}', error=err_detail, log=log_path))
-                return _result(False, tr('seppia завершился до готовности (порт {port}). Журнал: {log}', port=port, log=log_path))
+                return _result(False, tr('seppia завершился до готовности (порт {port}). Журнал: {log}', port=internal_port, log=log_path))
             if engine.is_online():
+                if use_proxy:
+                    try:
+                        proxy = SeppiaTelemetryProxy(
+                            host, port, upstream_host, internal_port,
+                            log_metrics_fn=lambda: parse_seppia_log(supervisor.tail(SEPPIA_KEY, limit=16000)),
+                        )
+                        proxy.start()
+                        self._seppia_proxy = proxy
+                    except Exception as exc:
+                        self.stop_seppia()
+                        self._seppia_meta['state'] = 'ERROR'
+                        return _result(False, tr('Не удалось запустить прокси телеметрии seppia на порту {port}: {error}', port=port, error=exc))
                 self._seppia_meta['state'] = 'READY'
                 info = self.seppia_info(True)
                 return _result(True, tr('seppia запущен: {url} (PID {pid}).', url=info['api_url'], pid=info['pid']),
@@ -279,13 +319,20 @@ class ProcessManager:
         self.stop_seppia()
         self._seppia_meta['state'] = 'ERROR'
         return _result(False, tr('seppia не ответил за {seconds} секунд на http://{host}:{port}/v1/models. Журнал: {log}',
-            seconds=timeout_sec, host=host, port=port, log=supervisor.records.get(SEPPIA_KEY, {}).get('log', '')))
+            seconds=timeout_sec, host=upstream_host, port=internal_port, log=supervisor.records.get(SEPPIA_KEY, {}).get('log', '')))
 
     def stop_seppia(self):
+        if self._seppia_proxy is not None:
+            try:
+                self._seppia_proxy.stop()
+            finally:
+                self._seppia_proxy = None
         host = (self._seppia_meta.get('host') or '127.0.0.1').strip()
         port = int(self._seppia_meta.get('port') or 8080)
+        internal_port = self._seppia_meta.get('internal_port')
         if not supervisor.status(SEPPIA_KEY)['running'] and not self.is_seppia_running(host, port):
             self._seppia_meta['state'] = 'STOPPED'
+            self._seppia_meta['internal_port'] = None
             return _result(True, tr('seppia уже остановлен.'))
         if self.is_seppia_running(host, port) and not supervisor.status(SEPPIA_KEY)['owned']:
             pid = self._listener_port(port)[0]
@@ -295,9 +342,11 @@ class ProcessManager:
         result = supervisor.stop(SEPPIA_KEY, timeout=10)
         if result['success']:
             release_deadline = time.monotonic() + 5.0
-            while time.monotonic() < release_deadline and self._is_port_listening(port):
+            check_ports = [p for p in (port, internal_port) if p]
+            while time.monotonic() < release_deadline and any(self._is_port_listening(p) for p in check_ports):
                 time.sleep(0.2)
             self._seppia_meta['state'] = 'STOPPED'
+            self._seppia_meta['internal_port'] = None
             return _result(True, tr('seppia остановлен (PID {pid}), порт {port} и память освобождены.', pid=pid, port=port))
         return _result(False, tr('Не удалось остановить seppia (PID {pid}): {error}', pid=pid, error=result['message']))
 
@@ -326,6 +375,11 @@ class ProcessManager:
             return False
 
     def stop_all(self):
+        if self._seppia_proxy is not None:
+            try:
+                self._seppia_proxy.stop()
+            finally:
+                self._seppia_proxy = None
         success = True
         for key in list(supervisor.records):
             if key.startswith('service:'):

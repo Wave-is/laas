@@ -194,5 +194,7 @@
   "Выберите профиль модели для редактирования.": "Select a model profile to edit.",
   "движок: {engine} · id для агентов: {id} · статус: {status}": "engine: {engine} · agent id: {id} · status: {status}",
   "Неизвестный тип KV-кэша seppia: {kind}": "Unknown seppia KV cache type: {kind}",
-  "Для изображений в режиме vision=on нужен файл mmproj": "An mmproj file is required for images when vision=on"
+  "Для изображений в режиме vision=on нужен файл mmproj": "An mmproj file is required for images when vision=on",
+  "Telemetry compat": "Telemetry compat",
+  "прокси для tok/s и cached_tokens в клиентах (auto/on/off)": "proxy for tok/s and cached_tokens in clients (auto/on/off)"
 }

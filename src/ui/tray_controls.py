@@ -136,7 +136,16 @@ class TrayControls:
             if info.get('starting'):
                 return tr('seppia: запуск / загрузка…')
             if info.get('online'):
-                return tr('seppia: работает ({address})', address=info.get('listen') or info.get('url', ''))
+                live = info.get('live_metrics') or {}
+                stats = []
+                if live.get('tok_s') is not None:
+                    stats.append(f"{live['tok_s']:.1f} tok/s")
+                if live.get('ttft_ms') is not None:
+                    stats.append(f"TTFT {int(round(live['ttft_ms']))}ms")
+                if live.get('cache_hit_pct') is not None:
+                    stats.append(f"cache {live['cache_hit_pct']:.0f}%")
+                suffix = (' · ' + ' '.join(stats)) if stats else ''
+                return tr('seppia: работает ({address})', address=info.get('listen') or info.get('url', '')) + suffix
             return tr('seppia: остановлен')
         return pm.describe(info)
 
