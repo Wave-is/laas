@@ -85,7 +85,9 @@ def test_build_seppia_command_and_env(tmp_path, monkeypatch):
     argv, env, warnings = seppia.build_seppia_command(profile)
     assert warnings == []
     assert argv[0] == str(exe)
-    assert '--model' in argv and argv[argv.index('--model') + 1] == str(shard1)
+    assert argv[1] == 'serve'
+    assert argv[2] == str(shard1)
+    assert '--no-banner' in argv
     assert '--model-id' in argv and argv[argv.index('--model-id') + 1] == 'qwen-seppia'
     assert '--host' in argv and argv[argv.index('--host') + 1] == '127.0.0.1'
     assert '--port' in argv and argv[argv.index('--port') + 1] == '8081'

@@ -245,7 +245,9 @@ def build_seppia_command(profile, executable=None, weights_path=None):
 
     argv = [
         str(exe),
-        '--model', str(first_shard),
+        'serve',
+        str(first_shard),
+        '--no-banner',
         '--model-id', profile.backend_model_id,
         '--host', host,
         '--port', str(port),

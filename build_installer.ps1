@@ -1,22 +1,31 @@
-param([string]$Python = 'python', [string]$ISCC = '', [switch]$SkipBuild, [string]$EngineDir = $env:STATION_ENGINE_DIR)
+param([string]$Python = 'python', [string]$ISCC = '', [switch]$SkipBuild, [string]$EngineDir = $env:STATION_ENGINE_DIR, [switch]$Offline)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
     if (-not $SkipBuild) { & ./build.ps1 -Python $Python }
-    # Bundle the model engine: only llama.cpp and llama-swap binaries/licenses, never models or configs.
+    # Bundle the full model engine suite: llama.cpp, llama-swap, and seppia binaries/licenses.
     $engineOut = Join-Path $PSScriptRoot 'dist/engine'
     if (Test-Path $engineOut) { Remove-Item $engineOut -Recurse -Force }
     if ($EngineDir) {
-        foreach ($part in @('llama.cpp', 'llama-swap')) {
+        if (-not $Offline) {
+            & $Python tools/fetch_engines.py --engine-dir $EngineDir
+            if ($LASTEXITCODE -ne 0) { throw 'Engine fetch failed.' }
+        }
+        $requiredExe = @{
+            'llama.cpp' = 'llama-server.exe'
+            'llama-swap' = 'llama-swap.exe'
+            'seppia' = 'seppia.exe'
+        }
+        foreach ($part in @('llama.cpp', 'llama-swap', 'seppia')) {
             $source = Join-Path $EngineDir $part
-            if (-not (Test-Path (Join-Path $source ($(if ($part -eq 'llama.cpp') { 'llama-server.exe' } else { 'llama-swap.exe' }))))) {
+            if (-not (Test-Path (Join-Path $source $requiredExe[$part]))) {
                 throw "Engine part missing: $source"
             }
             New-Item -ItemType Directory -Force (Join-Path $engineOut $part) | Out-Null
-            Get-ChildItem $source -File | Where-Object { $_.Extension -in '.exe', '.dll' -or $_.Name -like 'LICENSE*' -or $_.Name -eq 'README.md' } |
+            Get-ChildItem $source -File | Where-Object { $_.Extension -in '.exe', '.dll' -or $_.Name -like 'LICENSE*' -or $_.Name -eq 'README.md' -or $_.Name -eq 'seppia-version.json' } |
                 Copy-Item -Destination (Join-Path $engineOut $part)
         }
-    } else { Write-Warning 'No -EngineDir: the installer will not include llama.cpp/llama-swap.' }
+    } else { Write-Warning 'No -EngineDir: the installer will not include llama.cpp/llama-swap/seppia.' }
     & $Python tools/prepare_release.py
     if ($LASTEXITCODE -ne 0) { throw 'Release preparation failed.' }
     if (-not $ISCC) {
