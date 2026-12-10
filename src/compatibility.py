@@ -42,10 +42,25 @@ class CompatibilityEvaluator:
         mmproj = resolve_model_file(model.mmproj_path)
         if not model.weights_path:
             errors.append(tr('Путь к файлу весов не задан.'))
+        elif model.provider_type == 'seppia' and not topology.is_simulated:
+            from .engines.seppia import validate_gguf_shards, validate_drafter, check_system_ram_for_seppia
+            try:
+                validate_gguf_shards(weights)
+            except ValueError as exc:
+                errors.append(str(exc))
+            try:
+                validate_drafter(getattr(model, 'seppia_drafter', 'none'), getattr(model, 'seppia_drafter_path', ''))
+            except ValueError as exc:
+                errors.append(str(exc))
+            ram_check = check_system_ram_for_seppia(model)
+            if ram_check.get('warning'):
+                warnings.append(ram_check['warning'])
         elif not topology.is_simulated and not Path(weights).is_file():
             errors.append(tr('Файл весов модели не найден: {path}', path=weights))
-        if model.vision and (not model.mmproj_path or (not topology.is_simulated and not Path(mmproj).is_file())):
+        if model.vision and model.provider_type != 'seppia' and (not model.mmproj_path or (not topology.is_simulated and not Path(mmproj).is_file())):
             errors.append(tr('Для работы с изображениями нужен файл mmproj, но он не найден: {path}', path=str(mmproj or tr('путь не задан'))))
+        if model.provider_type == 'seppia' and getattr(model, 'seppia_vision_mode', 'off') == 'on' and model.mmproj_path and not topology.is_simulated and not Path(mmproj).is_file():
+            errors.append(tr('Для работы с изображениями нужен файл mmproj, но он не найден: {path}', path=str(mmproj)))
         if model.allowed_hardware_profiles and (not gpu_profile or gpu_profile.id not in model.allowed_hardware_profiles):
             errors.append(tr('Выбранный аппаратный профиль не разрешён для этой модели.'))
         if topology.discovery_error:
@@ -76,10 +91,13 @@ class CompatibilityEvaluator:
                 unknown.append(tr('{gpu}: свободная VRAM неизвестна.', gpu=g.name))
             elif g.vram_free_mib < model.min_free_vram_per_gpu_mib:
                 errors.append(tr('{gpu}: недостаточно свободной VRAM ({free} MiB).', gpu=g.name, free=g.vram_free_mib))
+        seppia_offload = model.provider_type == 'seppia' and (
+            getattr(model, 'seppia_embed_host', False) or getattr(model, 'seppia_vram_budget', 'off') not in ('', 'off', None)
+        )
         if assigned and all(g.vram_free_mib is not None for g in assigned):
-            if sum(g.vram_free_mib for g in assigned) < model.min_total_vram_mib and not model.cpu_offload:
+            if sum(g.vram_free_mib for g in assigned) < model.min_total_vram_mib and not model.cpu_offload and not seppia_offload:
                 errors.append(tr('Недостаточно суммарной свободной VRAM для профиля.'))
-            if not topology.is_simulated and Path(weights).is_file() and not model.cpu_offload:
+            if not topology.is_simulated and Path(weights).is_file() and not model.cpu_offload and not seppia_offload:
                 weight_mib = Path(weights).stat().st_size / 1048576
                 if sum(g.vram_free_mib for g in assigned) < weight_mib:
                     errors.append(tr('Свободной VRAM недостаточно даже для файла весов; KV-кэш требует дополнительной памяти.'))

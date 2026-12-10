@@ -16,7 +16,10 @@ def launch_signature(model, hardware_profile, executable, topology):
     fields = ('id', 'weights_path', 'mmproj_path', 'context', 'mtp_depth', 'batch', 'ubatch',
         'kv_type', 'split_mode', 'tensor_split_policy', 'gpu_selection_policy', 'explicit_gpu_uuids',
         'backend', 'gpu_layers', 'vision', 'no_mmproj_offload', 'image_min_tokens', 'image_max_tokens',
-        'cpu_offload', 'endpoint', 'provider_type')
+        'cpu_offload', 'endpoint', 'provider_type', 'seppia_executable', 'seppia_host', 'seppia_port',
+        'seppia_device', 'seppia_ctx_auto', 'seppia_vram_budget', 'seppia_kv_quant',
+        'seppia_embed_host', 'seppia_drafter', 'seppia_drafter_path', 'seppia_vision_mode',
+        'seppia_temperature', 'seppia_top_p', 'seppia_qcache_dir', 'seppia_indexer_budget')
     values = {key: getattr(model, key, None) for key in fields}
     values['hardware'] = hardware_profile.to_dict() if hardware_profile else None
     values['devices'] = [(d.uuid, d.driver_mode) for d in topology.devices]

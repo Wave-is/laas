@@ -21,12 +21,14 @@ from ...i18n import tr
 from ...paths import APP_NAME
 from ...profile_storage import profile_storage
 from ... import gguf, hf_download, model_library, model_server
+from ...engines import seppia as seppia_engine
 from ..common import BG, PANEL, EDGE, TEXT, MUTED, ACCENT, WARNING
 
 log = logging.getLogger(__name__)
 ERROR = '#ff8a8a'
-CONTEXT_CHOICES = ('4096', '8192', '16384', '32768', '65536', '131072', '262144')
+CONTEXT_CHOICES = ('4096', '8192', '16384', '32768', '65536', '131072', '262144', '1048576', 'auto')
 VERDICT_COLORS = {gguf.FITS: ACCENT, gguf.TIGHT: WARNING, gguf.NO_FIT: ERROR, gguf.UNKNOWN: MUTED}
+ENGINE_LABELS = {'llama_cpp': 'llama.cpp', 'seppia': 'seppia'}
 
 
 def status_names():
@@ -164,6 +166,16 @@ class ModelDialog:
         body = ctk.CTkScrollableFrame(self.window, fg_color=BG)
         body.pack(fill='both', expand=True, padx=4)
 
+        row = field_row(body, tr('Движок инференса'))
+        initial_engine = 'seppia' if (profile and profile.provider_type == 'seppia') else 'llama_cpp'
+        self.engine_button = ctk.CTkSegmentedButton(
+            row, values=list(ENGINE_LABELS.values()),
+            command=lambda _v: self._on_engine_changed(),
+            selected_color=EDGE, selected_hover_color=EDGE, unselected_color='#111b25'
+        )
+        self.engine_button.set(ENGINE_LABELS[initial_engine])
+        self.engine_button.pack(side='left', padx=(0, 10))
+
         row = field_row(body, tr('Файл модели (.gguf)'))
         self.weights_entry = entry(row, width=470)
         button(row, tr('Выбрать…'), self._pick_weights, width=110)
@@ -182,13 +194,16 @@ class ModelDialog:
             ctk.CTkLabel(row, text=tr('id нельзя изменить: на него ссылаются агенты'), text_color=MUTED).pack(side='left')
 
         row = field_row(body, tr('Контекст, токенов'))
-        self.context_combo = combo(row, CONTEXT_CHOICES, str(profile.context) if profile else '32768', width=150,
+        ctx_initial = 'auto' if (profile and getattr(profile, 'seppia_ctx_auto', False)) else (str(profile.context) if profile else '32768')
+        self.context_combo = combo(row, CONTEXT_CHOICES, ctx_initial, width=150,
                                    command=lambda value: self._update_estimate(), state='normal')
         self.context_combo.bind('<KeyRelease>', lambda event: self._update_estimate())
         self.trained_label = ctk.CTkLabel(row, text='', text_color=MUTED)
         self.trained_label.pack(side='left')
 
-        row = field_row(body, tr('KV-кэш'))
+        # ---- llama.cpp specific options ----
+        self.llama_frame = ctk.CTkFrame(body, fg_color='transparent')
+        row = field_row(self.llama_frame, tr('KV-кэш'))
         self.kv_button = ctk.CTkSegmentedButton(row, values=list(gguf.KV_TYPES), command=lambda value: self._update_estimate(),
                                                 selected_color=EDGE, selected_hover_color=EDGE, unselected_color='#111b25')
         self.kv_button.set(profile.kv_type if profile and profile.kv_type in gguf.KV_TYPES else 'f16')
@@ -199,19 +214,76 @@ class ModelDialog:
         current_gpu = model_library.gpu_choice(profile) if profile else model_library.GPU_ALL
         if current_gpu not in self.gpu_labels:
             self.gpu_labels[current_gpu] = tr('Не меньше {count} GPU', count=current_gpu)
-        row = field_row(body, tr('Видеокарты'))
+        row = field_row(self.llama_frame, tr('Видеокарты'))
         self.gpu_combo = combo(row, self.gpu_labels.values(), self.gpu_labels[current_gpu], width=300,
                                command=lambda value: self._update_estimate())
 
-        row = field_row(body, tr('Изображения'))
+        row = field_row(self.llama_frame, tr('Изображения'))
         self.vision_var = tk.BooleanVar(value=bool(profile and profile.vision))
         ctk.CTkSwitch(row, text=tr('Модель принимает изображения (нужен mmproj)'), variable=self.vision_var,
                       command=self._update_estimate).pack(side='left')
-        row = field_row(body, tr('Файл mmproj'))
+        row = field_row(self.llama_frame, tr('Файл mmproj'))
         mmproj = model_library.resolve(profile.mmproj_path, self.models_dir) if profile and profile.mmproj_path else None
         self.mmproj_entry = entry(row, str(mmproj) if mmproj else '', width=470)
         self.mmproj_entry.bind('<FocusOut>', lambda event: self._update_estimate())
         button(row, tr('Выбрать…'), self._pick_mmproj, width=110)
+
+        # ---- seppia specific options ----
+        self.seppia_frame = ctk.CTkFrame(body, fg_color='transparent')
+        preset_card = ctk.CTkFrame(self.seppia_frame, fg_color=PANEL, corner_radius=10, border_color=EDGE, border_width=1)
+        preset_card.pack(fill='x', padx=20, pady=(8, 8))
+        ctk.CTkLabel(preset_card, text=tr('Быстрые пресеты seppia под видеокарту'), font=('Segoe UI', 14, 'bold'), anchor='w').pack(fill='x', padx=14, pady=(10, 4))
+        prow = ctk.CTkFrame(preset_card, fg_color='transparent')
+        prow.pack(fill='x', padx=14, pady=(0, 4))
+        for preset_key, preset_data in seppia_engine.SEPPIA_PRESETS.items():
+            button(prow, preset_data['label'], lambda k=preset_key: self._apply_seppia_preset(k), width=230)
+        self.seppia_preset_hint = ctk.CTkLabel(preset_card, text='', text_color=MUTED, anchor='w', justify='left', wraplength=760)
+        self.seppia_preset_hint.pack(fill='x', padx=14, pady=(0, 10))
+
+        detected_exe = (profile.seppia_executable if profile and profile.seppia_executable else '') or str(seppia_engine.find_seppia_executable() or '')
+        row = field_row(self.seppia_frame, tr('Путь к seppia.exe'))
+        self.seppia_exe_entry = entry(row, detected_exe, width=470)
+        self.seppia_exe_entry.bind('<FocusOut>', lambda _e: self._refresh_seppia_checks())
+        button(row, tr('Выбрать…'), self._pick_seppia_exe, width=110)
+        self.seppia_cublas_label = ctk.CTkLabel(self.seppia_frame, text='', text_color=MUTED, anchor='w', wraplength=760, font=('Consolas', 12))
+        self.seppia_cublas_label.pack(fill='x', padx=20, pady=(0, 6))
+
+        row = field_row(self.seppia_frame, tr('Host / Port / CUDA GPU'))
+        self.seppia_host_entry = entry(row, profile.seppia_host if profile else '127.0.0.1', width=150)
+        self.seppia_port_entry = entry(row, str(profile.seppia_port) if profile else '8080', width=90)
+        self.seppia_device_entry = entry(row, str(profile.seppia_device) if profile else '0', width=70)
+        ctk.CTkLabel(row, text=tr('CUDA индекс (--device)'), text_color=MUTED).pack(side='left')
+
+        row = field_row(self.seppia_frame, tr('Бюджет VRAM / KV-кэш'))
+        self.seppia_vram_combo = combo(row, seppia_engine.SEPPIA_VRAM_BUDGETS,
+                                       profile.seppia_vram_budget if profile else 'auto', width=130,
+                                       command=lambda _v: self._refresh_seppia_checks())
+        self.seppia_kv_combo = combo(row, seppia_engine.SEPPIA_KV_QUANTS,
+                                     profile.seppia_kv_quant if profile else 'seal2', width=120)
+        self.seppia_embed_host_var = tk.BooleanVar(value=profile.seppia_embed_host if profile else True)
+        ctk.CTkSwitch(row, text=tr('n-gram в pinned RAM (--embed-host)'), variable=self.seppia_embed_host_var,
+                      command=self._refresh_seppia_checks).pack(side='left', padx=(8, 0))
+
+        row = field_row(self.seppia_frame, tr('Drafter / путь dflash2'))
+        self.seppia_drafter_combo = combo(row, seppia_engine.SEPPIA_DRAFTERS,
+                                          profile.seppia_drafter if profile else 'none', width=130)
+        self.seppia_drafter_path_entry = entry(row, profile.seppia_drafter_path if profile else '', width=330)
+        button(row, tr('Папка…'), self._pick_drafter_dir, width=90)
+
+        row = field_row(self.seppia_frame, tr('Vision / Temp / Top-P'))
+        self.seppia_vision_combo = combo(row, seppia_engine.SEPPIA_VISION_MODES,
+                                         profile.seppia_vision_mode if profile else 'off', width=110)
+        self.seppia_temp_entry = entry(row, str(profile.seppia_temperature if profile else 1.0), width=80)
+        self.seppia_top_p_entry = entry(row, str(profile.seppia_top_p if profile else 0.95), width=80)
+        ctk.CTkLabel(row, text=tr('temp / top-p'), text_color=MUTED).pack(side='left')
+
+        row = field_row(self.seppia_frame, tr('Кэш (QCACHE) / Indexer'))
+        self.seppia_qcache_entry = entry(row, profile.seppia_qcache_dir if profile else '', width=350)
+        self.seppia_indexer_entry = entry(row, str(profile.seppia_indexer_budget if profile else 1024), width=90)
+        ctk.CTkLabel(row, text='MB', text_color=MUTED).pack(side='left')
+
+        self.seppia_ram_label = ctk.CTkLabel(self.seppia_frame, text='', text_color=WARNING, anchor='w', justify='left', wraplength=760)
+        self.seppia_ram_label.pack(fill='x', padx=20, pady=(4, 6))
 
         row = field_row(body, tr('Статус'))
         self.status_labels = status_names()
@@ -219,6 +291,7 @@ class ModelDialog:
 
         estimate_card = ctk.CTkFrame(body, fg_color=PANEL, corner_radius=10, border_color=EDGE, border_width=1)
         estimate_card.pack(fill='x', padx=20, pady=14)
+        self.estimate_card = estimate_card
         self.verdict_label = ctk.CTkLabel(estimate_card, text=tr('Оценка видеопамяти'), font=('Segoe UI', 17, 'bold'), anchor='w')
         self.verdict_label.pack(fill='x', padx=16, pady=(10, 0))
         self.estimate_label = ctk.CTkLabel(estimate_card, text=tr('Выберите файл модели.'), text_color=MUTED, anchor='w',
@@ -232,9 +305,92 @@ class ModelDialog:
         self.save_button = button(actions, tr('Проверить и сохранить'), self._save, True, width=220)
         button(actions, tr('Отмена'), self.window.destroy)
 
+        self._on_engine_changed()
         start = weights_path or (model_library.resolve(profile.weights_path, self.models_dir) if profile else None)
         if start:
             self._load_weights(str(start), initial=bool(profile))
+
+    def _selected_engine(self):
+        selected = self.engine_button.get()
+        return 'seppia' if selected == ENGINE_LABELS['seppia'] else 'llama_cpp'
+
+    def _on_engine_changed(self):
+        engine = self._selected_engine()
+        if engine == 'seppia':
+            self.llama_frame.pack_forget()
+            self.seppia_frame.pack(fill='x', after=self.context_combo.master)
+            self._refresh_seppia_checks()
+        else:
+            self.seppia_frame.pack_forget()
+            self.llama_frame.pack(fill='x', after=self.context_combo.master)
+        self._update_estimate()
+
+    def _apply_seppia_preset(self, preset_key):
+        preset = seppia_engine.SEPPIA_PRESETS.get(preset_key)
+        if not preset:
+            return
+        params = preset['params']
+        self.context_combo.set('auto' if params.get('seppia_ctx_auto') else str(params['context']))
+        self.seppia_vram_combo.set(params.get('seppia_vram_budget', 'auto'))
+        self.seppia_kv_combo.set(params.get('seppia_kv_quant', 'seal2'))
+        self.seppia_embed_host_var.set(bool(params.get('seppia_embed_host', True)))
+        self.seppia_drafter_combo.set(params.get('seppia_drafter', 'none'))
+        if 'seppia_vision_mode' in params:
+            self.seppia_vision_combo.set(params['seppia_vision_mode'])
+        if 'seppia_temperature' in params:
+            self.seppia_temp_entry.delete(0, 'end')
+            self.seppia_temp_entry.insert(0, str(params['seppia_temperature']))
+        if 'seppia_top_p' in params:
+            self.seppia_top_p_entry.delete(0, 'end')
+            self.seppia_top_p_entry.insert(0, str(params['seppia_top_p']))
+        self.seppia_preset_hint.configure(text=preset['hint'])
+        self._refresh_seppia_checks()
+        self._update_estimate()
+
+    def _pick_seppia_exe(self):
+        exe_filter = [('Executable', '*.exe'), (tr('Все файлы'), '*.*')] if os.name == 'nt' else [(tr('Все файлы'), '*')]
+        current = self.seppia_exe_entry.get().strip()
+        initial = str(Path(current).parent) if current and Path(current).parent.is_dir() else None
+        path = filedialog.askopenfilename(parent=self.window, title=tr('Выберите seppia.exe'), initialdir=initial, filetypes=exe_filter)
+        if path:
+            self.seppia_exe_entry.delete(0, 'end')
+            self.seppia_exe_entry.insert(0, str(Path(path)))
+            self._refresh_seppia_checks()
+
+    def _pick_drafter_dir(self):
+        current = self.seppia_drafter_path_entry.get().strip()
+        initial = current if current and Path(current).is_dir() else None
+        path = filedialog.askdirectory(parent=self.window, title=tr('Папка drafter (dflash2 с model.safetensors)'), initialdir=initial)
+        if path:
+            self.seppia_drafter_path_entry.delete(0, 'end')
+            self.seppia_drafter_path_entry.insert(0, str(Path(path)))
+
+    def _refresh_seppia_checks(self):
+        exe_text = self.seppia_exe_entry.get().strip()
+        exe = seppia_engine.find_seppia_executable(exe_text or None)
+        if exe:
+            has_cublas, dlls = seppia_engine.check_cublas_nearby(exe)
+            if has_cublas:
+                self.seppia_cublas_label.configure(
+                    text=tr('Найдено: {exe} · CUDA: {dlls}', exe=exe.name, dlls=', '.join(dlls)),
+                    text_color=ACCENT,
+                )
+            else:
+                self.seppia_cublas_label.configure(
+                    text=tr('Внимание: рядом с {exe} не найден cublasLt64_*.dll', exe=exe.name),
+                    text_color=WARNING,
+                )
+        else:
+            self.seppia_cublas_label.configure(
+                text=tr('seppia.exe не найден — укажите путь к исполняемому файлу.'),
+                text_color=WARNING,
+            )
+        try:
+            draft = self._draft()
+            ram = seppia_engine.check_system_ram_for_seppia(draft)
+            self.seppia_ram_label.configure(text=ram.get('warning', ''), text_color=WARNING if ram.get('warning') else MUTED)
+        except Exception:
+            self.seppia_ram_label.configure(text='')
 
     # ---- file selection
     def _pick_weights(self):
@@ -319,21 +475,53 @@ class ModelDialog:
         return next((key for key, text in self.gpu_labels.items() if text == label), model_library.GPU_ALL)
 
     def _context(self):
-        text = self.context_combo.get().replace(' ', '').replace(',', '')
+        raw = self.context_combo.get().strip().lower()
+        if raw == 'auto' and self._selected_engine() == 'seppia':
+            return 131072
+        text = raw.replace(' ', '').replace(',', '')
         return int(text) if text.isdigit() else None
+
+    def _seppia_kwargs(self):
+        port_raw = self.seppia_port_entry.get().strip()
+        dev_raw = self.seppia_device_entry.get().strip()
+        idx_raw = self.seppia_indexer_entry.get().strip()
+        temp_raw = self.seppia_temp_entry.get().strip()
+        top_p_raw = self.seppia_top_p_entry.get().strip()
+        return {
+            'seppia_executable': self.seppia_exe_entry.get().strip(),
+            'seppia_host': self.seppia_host_entry.get().strip() or '127.0.0.1',
+            'seppia_port': int(port_raw) if port_raw.isdigit() else 8080,
+            'seppia_device': int(dev_raw) if dev_raw.isdigit() else 0,
+            'seppia_ctx_auto': self.context_combo.get().strip().lower() == 'auto',
+            'seppia_vram_budget': self.seppia_vram_combo.get() or 'auto',
+            'seppia_kv_quant': self.seppia_kv_combo.get() or 'seal2',
+            'seppia_embed_host': bool(self.seppia_embed_host_var.get()),
+            'seppia_drafter': self.seppia_drafter_combo.get() or 'none',
+            'seppia_drafter_path': self.seppia_drafter_path_entry.get().strip(),
+            'seppia_vision_mode': self.seppia_vision_combo.get() or 'off',
+            'seppia_temperature': float(temp_raw) if temp_raw else 1.0,
+            'seppia_top_p': float(top_p_raw) if top_p_raw else 0.95,
+            'seppia_qcache_dir': self.seppia_qcache_entry.get().strip(),
+            'seppia_indexer_budget': int(idx_raw) if idx_raw.isdigit() else 1024,
+        }
 
     def _draft(self, estimate=None):
         weights = self.weights_entry.get().strip()
         mmproj = self.mmproj_entry.get().strip() or None
         status = next((key for key, text in self.status_labels.items() if text == self.status_combo.get()), 'manual')
         model_id = self.base.id if self.base else self.id_entry.get().strip()
+        engine = self._selected_engine()
+        extra = self._seppia_kwargs() if engine == 'seppia' else {}
         return model_library.build_profile(
             id=model_id, name=self.name_entry.get(), weights_path=weights, models_dir=self.models_dir,
             mmproj_path=mmproj, context=self._context() or 0, kv_type=self.kv_button.get() or 'f16',
             gpu=self._gpu_choice(), vision=self.vision_var.get(), status=status,
-            quant=gguf.quant_from_name(weights, self.info) if weights else '', estimate=estimate, base=self.base)
+            quant=gguf.quant_from_name(weights, self.info) if weights else '', estimate=estimate, base=self.base,
+            provider_type=engine, **extra)
 
     def _estimate(self):
+        if self._selected_engine() == 'seppia':
+            return None, None
         context = self._context()
         if not self.weights_bytes or not context:
             return None, None
@@ -351,6 +539,14 @@ class ModelDialog:
         return estimate, gguf.fit_verdict(estimate, devices)
 
     def _update_estimate(self):
+        if self._selected_engine() == 'seppia':
+            self.verdict_label.configure(text=tr('Режим seppia'), text_color=ACCENT)
+            self.estimate_label.configure(
+                text=tr('seppia управляет VRAM через --vram-budget ({budget}), KV-кэш ({kv}) и pinned host RAM (--embed-host).',
+                        budget=self.seppia_vram_combo.get(), kv=self.seppia_kv_combo.get()),
+                text_color=MUTED,
+            )
+            return
         try:
             estimate, fit = self._estimate()
         except Exception as exc:
@@ -381,18 +577,22 @@ class ModelDialog:
                 raise ValueError(tr('Это файл mmproj (проектор изображений), а не модель. Выберите файл весов.'))
             if self._context() is None:
                 raise ValueError(tr('Контекст должен быть целым числом'))
-            if self.info and self.info.context_length and self._context() > self.info.context_length:
+            if self.info and self.info.context_length and not (self._selected_engine() == 'seppia' and self.context_combo.get().strip().lower() == 'auto') and self._context() > self.info.context_length:
                 if not messagebox.askyesno(APP_NAME, tr('Контекст больше, чем модель поддерживает ({tokens}). Всё равно сохранить?',
                                                         tokens=thousands(self.info.context_length)), parent=self.window):
                     return
             if not self.base and self.id_entry.get().strip() in profile_storage.model_profiles:
                 raise ValueError(tr('Профиль с id «{id}» уже есть', id=self.id_entry.get().strip()))
+            if self._selected_engine() == 'seppia':
+                seppia_engine.validate_gguf_shards(self.weights_entry.get().strip())
+                seppia_engine.validate_drafter(self.seppia_drafter_combo.get(), self.seppia_drafter_path_entry.get().strip())
             estimate, fit = self._estimate()
             profile = self._draft(estimate)
-            if not profile.vision:
-                pass
-            elif not Path(model_library.resolve(profile.mmproj_path, self.models_dir) or '').is_file():
-                raise ValueError(tr('Файл mmproj не найден: {path}', path=profile.mmproj_path))
+            if self._selected_engine() != 'seppia':
+                if not profile.vision:
+                    pass
+                elif not Path(model_library.resolve(profile.mmproj_path, self.models_dir) or '').is_file():
+                    raise ValueError(tr('Файл mmproj не найден: {path}', path=profile.mmproj_path))
             model_library.validate_profile(profile, list(profile_storage.model_profiles.values()))
             if fit and fit.verdict == gguf.NO_FIT and not messagebox.askyesno(
                     APP_NAME, tr('По оценке модель не помещается в видеопамять ({details}). Всё равно сохранить профиль?',

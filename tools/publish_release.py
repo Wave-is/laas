@@ -60,19 +60,24 @@ def main():
         'name': f'Local Agent AI Station {VERSION}',
         'body': (
             '### English\n'
-            'Setup and updates preserve external model servers. ComfyUI profiles save even if skill '
-            'deployment fails. Skills use the configured agent directories.\n\n'
+            'Added full support for the `seppia` inference engine (including `empatraai/seppia` with `--vram-budget`), '
+            'GPU quick presets, 2-shard GGUF and `dflash2` validation, system RAM / WSL warnings, '
+            'background process lifecycle with safe `llama-swap` ↔ `seppia` switching, Qwen Code sync, '
+            'and Dashboard/Tray status telemetry.\n\n'
             '### Русский\n'
-            'Установщик и обновление больше не завершают внешние серверы моделей. '
-            'Профиль ComfyUI сохраняется при сбое установки навыка. '
-            'Навыки устанавливаются в настроенные папки агентов.\n\n'
+            'Добавлена полноценная поддержка инференс-движка `seppia` (включая форк `empatraai/seppia` с `--vram-budget`), '
+            'быстрые пресеты под видеокарты, проверка 2-шардовых GGUF и `dflash2`, предупреждение о нехватке RAM / `vmmemWSL`, '
+            'управление жизненным циклом и безопасное переключение `llama-swap` ↔ `seppia`, синхронизация с Qwen Code, '
+            'а также отображение статуса в Dashboard и Tray.\n\n'
             '### Українська\n'
-            'Встановлення й оновлення більше не зупиняють зовнішні сервери моделей. '
-            'Профіль ComfyUI зберігається навіть за помилки встановлення навички. '
-            'Навички встановлюються в налаштовані папки агентів.'
+            'Додано повноцінну підтримку рушія інференсу `seppia` (включно з форком `empatraai/seppia` із `--vram-budget`), '
+            'швидкі пресети під відеокарти, перевірку 2-шардових GGUF і `dflash2`, попередження про нестачу RAM / `vmmemWSL`, '
+            'керування життєвим циклом і безпечне перемикання `llama-swap` ↔ `seppia`, синхронізацію з Qwen Code, '
+            'а також відображення статусу в Dashboard і Tray.'
         ),
         'draft': False,
-        'prerelease': True
+        'prerelease': False,
+        'make_latest': 'true'
     }
 
     req = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'), headers=headers, method='POST')

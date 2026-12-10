@@ -34,12 +34,26 @@ class ModelsPage:
         self.button(row, tr('Синхронизировать с агентами'), self._sync_models, width=230)
         row = self.row(card)
         self.test_model_combo = self.combo(row, list(profile_storage.model_profiles), config.get('selected_model_profile', config.get('active_model_profile')))
-        self.button(row, tr('Загрузить и проверить модель'),self._qualify_model, width=230)
+        self.button(row, tr('Изменить профиль'), self._edit_selected_model, width=170)
+        self.button(row, tr('Загрузить и проверить модель'), self._qualify_model, width=230)
         self.models_text = ctk.CTkTextbox(page, height=430, fg_color=PANEL, font=('Consolas', 13))
         self.models_text.pack(fill='both', expand=True)
         self._refresh_models_text()
 
-    def _refresh_models_text(self):
+    def _edit_selected_model(self):
+        selected = self.test_model_combo.get()
+        model = profile_storage.get_model_profile(selected)
+        if not model or model.id == 'none':
+            messagebox.showinfo(APP_NAME, tr('Выберите профиль модели для редактирования.'), parent=self)
+            return
+        ModelDialog(self, profile=model, on_saved=self._refresh_models_text)
+
+    def _refresh_models_text(self, *_args):
+        model_ids = [id for id, m in profile_storage.model_profiles.items() if id != 'none' and m.status != 'disabled']
+        if hasattr(self, 'model_combo') and self.model_combo.winfo_exists():
+            self.model_combo.configure(values=model_ids)
+        if hasattr(self, 'test_model_combo') and self.test_model_combo.winfo_exists():
+            self.test_model_combo.configure(values=list(profile_storage.model_profiles))
         lines = []
         for model in profile_storage.model_profiles.values():
             if model.id == 'none':
@@ -48,10 +62,12 @@ class ModelsPage:
             exists = bool(weights) and Path(weights).is_file()
             status = {'production': tr('основная'), 'stable': tr('стабильная'), 'fallback': tr('запасная'), 'experimental': tr('экспериментальная'),
                       'manual': tr('ручная'), 'disabled': tr('отключена')}.get(model.status, model.status)
+            engine_desc = f'seppia ({model.effective_endpoint})' if model.provider_type == 'seppia' else model.provider_type
+            ctx_label = 'auto' if getattr(model, 'seppia_ctx_auto', False) else f'{model.context:,}'
             lines.append(model.name + '\n'
-                + '  ' + tr('id для агентов: {id} · статус: {status}', id=model.backend_model_id, status=status) + '\n'
+                + '  ' + tr('движок: {engine} · id для агентов: {id} · статус: {status}', engine=engine_desc, id=model.backend_model_id, status=status) + '\n'
                 + '  ' + tr('Файл: {path} — {state}', path=weights or tr('не задан'), state=tr('найден') if exists else tr('НЕ НАЙДЕН')) + '\n'
-                + '  ' + tr('Контекст: {tokens} токенов · изображения: {vision} · вычисления: {backend}', tokens=f'{model.context:,}',
+                + '  ' + tr('Контекст: {tokens} токенов · изображения: {vision} · вычисления: {backend}', tokens=ctx_label,
                     vision=tr('да') if model.vision else tr('нет'), backend=model.backend.upper()) + '\n'
                 + '  ' + tr('Проверка запросом: {state}', state=tr('пройдена') if model.qualified else tr('не выполнялась')) + '\n')
         self.set_text(self.models_text, '\n'.join(lines) or tr('Добавьте модель через «Редактировать профили» и укажите путь к файлу весов.'))

@@ -129,6 +129,8 @@ def friendly_name(key, frontends=None, agents=None):
     kind, _, ident = key.partition(':')
     if key == 'service:llama-swap':
         return tr('Сервер моделей (llama-swap)')
+    if key == 'service:seppia':
+        return tr('Сервер моделей (seppia)')
     if kind == 'frontend':
         return tr('Интерфейс агента: {name}', name=frontends.get(ident, {}).get('name') or ident)
     if kind == 'agent':

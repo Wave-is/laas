@@ -440,7 +440,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         row = self.row(card)
         self.model_combo = self.combo(row, [id for id, m in profile_storage.model_profiles.items() if id != 'none' and m.status != 'disabled'],
             config.get('selected_model_profile', config.get('active_model_profile')), 365)
-        self.dashboard_model_start = self.button(row, '▶', lambda: self._run_selection(self.model_combo, gpu_mode_manager.apply_model_profile_only, tr('Загрузка модели')), True, width=44)
+        self.dashboard_model_start = self.button(row, '▶', self._start_selected_model, True, width=44)
         self.model_combo.configure(command=lambda value: self._refresh_dashboard_buttons())
         self.dashboard_model_stop = self.button(row, '⏹', lambda: (self._notify_watchdog_stop(), self.worker(lambda: gpu_mode_manager.apply_model_profile_only('none'), label=tr('Выгрузка модели'))), width=44)
         self.dashboard_model_config = self.button(row, '🔧', lambda: self.show_page('models'), width=44)
@@ -552,7 +552,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             self.status_label.configure(text=tr('Файл ещё не создан: {path}', path=path), text_color='#f8ad88')
 
     def _open_server_log(self):
-        log = supervisor.records.get('service:llama-swap', {}).get('log')
+        info = pm.active_backend_info()
+        log = info.get('log') or supervisor.records.get('service:seppia', {}).get('log') or supervisor.records.get('service:llama-swap', {}).get('log')
         if log and Path(log).is_file():
             os.startfile(log)
         else:
@@ -948,6 +949,17 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         else:
             self.status_label.configure(text=tr('Открыт установщик службы переключения GPU. Подтвердите запрос прав администратора.'), text_color=MUTED)
 
+    def _start_selected_model(self):
+        selected = self.model_combo.get()
+        profile = profile_storage.get_model_profile(selected)
+        if profile and profile.provider_type == 'seppia':
+            from ..engines.seppia import check_system_ram_for_seppia
+            ram = check_system_ram_for_seppia(profile)
+            if not ram.get('ok', True) and ram.get('warning'):
+                if not messagebox.askyesno(APP_NAME, ram['warning'] + '\n\n' + tr('Продолжить запуск модели?'), parent=self):
+                    return
+        self.worker(lambda: gpu_mode_manager.apply_model_profile_only(selected), label=tr('Загрузка модели'))
+
     def _run_selection(self, combo, action, label=None):
         selected = combo.get()
         self.worker(lambda: action(selected), label=label)
@@ -982,17 +994,20 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         while not self.stop_event.is_set():
             try:
                 top = topology_engine.discover_live()
-                backend = pm.is_llama_swap_running()
-                backend_info = pm.backend_info(backend)
+                backend_info = pm.active_backend_info()
+                backend = bool(backend_info.get('online'))
                 service_states = shared_services.poll(allow_restart=not self.busy and gpu_mode_manager.state == 'IDLE')
-                running = []
-                if backend:
-                    try:
-                        rows = gpu_mode_manager.engine.request('/running').get('running', [])
-                        running = [r['model'] for r in rows if r.get('state') == 'ready']
-                        backend_info['loading'] = [r['model'] for r in rows if r.get('state') != 'ready']
-                    except Exception:
-                        pass
+                if backend_info.get('engine') == 'seppia':
+                    running = list(backend_info.get('running_models') or [])
+                else:
+                    running = []
+                    if backend:
+                        try:
+                            rows = gpu_mode_manager.engine.request('/running').get('running', [])
+                            running = [r['model'] for r in rows if r.get('state') == 'ready']
+                            backend_info['loading'] = [r['model'] for r in rows if r.get('state') != 'ready']
+                        except Exception:
+                            pass
                 # Only enqueue telemetry if the queue is not backed up, reserving space for user clicks
                 if self.events.qsize() < 2:
                     processes = self.controller.running_executables()
@@ -1168,28 +1183,56 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             self._update_dashboard(top, backend, running, sys_metrics)
 
         self._update_server_card(backend_info)
-        self.combination_label.configure(text=(tr('Модель запущена: {url}, id: {ids}', url=model_server.api_url(), ids=', '.join(running)) if running else
-            tr('Сервер моделей работает ({url}), модель не загружена. Выберите модель и нажмите «Загрузить модель».', url=model_server.api_url()) if backend else
-            tr('Выберите модель и нажмите «Загрузить модель».')))
+        info = backend_info or {}
+        api_url = info.get('api_url') or model_server.api_url()
+        if running:
+            combo_msg = tr('Модель запущена: {url}, id: {ids}', url=api_url, ids=', '.join(running))
+        elif info.get('starting'):
+            combo_msg = tr('Загрузка модели в {engine} ({url})…', engine=info.get('engine', 'seppia'), url=api_url)
+        elif backend:
+            combo_msg = tr('Сервер моделей работает ({url}), модель не загружена. Выберите модель и нажмите «Загрузить модель».', url=api_url)
+        else:
+            combo_msg = tr('Выберите модель и нажмите «Загрузить модель».')
+        self.combination_label.configure(text=combo_msg)
 
     def _update_server_card(self, info):
+        engine_name = (info or {}).get('engine') or 'llama-swap'
         if info and hasattr(self, 'dashboard_server_label'):
-            where = (info.get('listen') or info['url'].removeprefix('http://')) if info['online'] else ''
+            where = (info.get('listen') or info['url'].removeprefix('http://')) if (info['online'] or info.get('starting')) else ''
             owner = ('Station' if info['owned'] else tr('не Station')) + (f', PID {info["pid"]}' if info.get('pid') else '')
-            self.dashboard_server_label.configure(text=f'llama-swap · {where} · {owner}' if info['online'] else tr('llama-swap · остановлен'))
-            self.dashboard_server_dot.configure(text_color=ACCENT if info['online'] else MUTED)
+            if info.get('starting'):
+                srv_text = f'{engine_name} · Starting / Loading… · {where}'
+                dot_color = WARNING
+            elif info['online']:
+                srv_text = f'{engine_name} · {where} · {owner}'
+                dot_color = ACCENT
+            else:
+                srv_text = tr('{engine} · остановлен', engine=engine_name)
+                dot_color = MUTED
+            self.dashboard_server_label.configure(text=srv_text)
+            self.dashboard_server_dot.configure(text_color=dot_color)
         if not info or not hasattr(self, 'server_status_label'):
             return
-        self.server_status_label.configure(text=pm.describe(info), text_color=ACCENT if info['online'] else MUTED)
+        if engine_name == 'seppia':
+            state_label = tr('Запуск / загрузка…') if info.get('starting') else tr('Готов (Ready)') if info['online'] else tr('Остановлен')
+            self.server_status_label.configure(text=f'seppia · {state_label}', text_color=WARNING if info.get('starting') else ACCENT if info['online'] else MUTED)
+        else:
+            self.server_status_label.configure(text=pm.describe(info), text_color=ACCENT if info['online'] else MUTED)
         lines = [tr('Адрес для агентов на этом ПК: {url}', url=info['api_url'])]
-        if info['lan_urls']:
+        if info.get('lan_urls'):
             lines.append(tr('Адреса из локальной сети: {urls}', urls=', '.join(info['lan_urls'])))
-        elif info['online'] and info['owned']:
+        elif info['online'] and info['owned'] and engine_name == 'llama-swap':
             lines.append(tr('Доступ из сети выключен (включается в «Настройки → Папки и сервер моделей»).'))
-        lines.append(tr('Конфигурация: {path}', path=info['config_path']))
-        if info['stale_config']:
+        if info.get('config_path'):
+            lines.append(tr('Конфигурация: {path}', path=info['config_path']))
+        if info.get('stale_config'):
             lines.append(tr('Внимание: сервер запущен со старой конфигурацией. Остановите и запустите его снова.'))
-        lines.append(tr('Программа: {path}', path=info['executable'] or tr('llama-swap.exe не найден — укажите папку движка в настройках')))
+        lines.append(tr('Программа: {path}', path=info['executable'] or tr('не найдена — проверьте настройки')))
+        seppia_st = info.get('seppia_status') or {}
+        if seppia_st.get('ready_in'):
+            lines.append(tr('Готов за: {elapsed}', elapsed=seppia_st['ready_in']))
+        if seppia_st.get('pinned_layers') is not None:
+            lines.append(tr('Слоёв в pinned RAM: {count}', count=seppia_st['pinned_layers']))
         if info.get('loading'):
             lines.append(tr('Загружается модель: {models}', models=', '.join(info['loading'])))
         self.server_detail_label.configure(text='\n'.join(lines))
@@ -1197,10 +1240,14 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
     def _update_dashboard(self, top, backend, running, sys_metrics=None):
         value, detail = self.dashboard_stats['backend']
         info = self.backend_info or {}
-        value.configure(text=(tr('Работает') if info.get('owned') else tr('Работает (не Station)')) if backend else tr('Остановлен'),
-            text_color=ACCENT if backend else MUTED)
-        if backend:
-            lines = [info.get('listen') or info.get('url', model_server.local_url()).removeprefix('http://')]
+        engine_name = info.get('engine') or 'llama-swap'
+        if info.get('starting'):
+            value.configure(text=tr('Загрузка…'), text_color=WARNING)
+        else:
+            value.configure(text=(tr('Работает') if info.get('owned') else tr('Работает (не Station)')) if backend else tr('Остановлен'),
+                text_color=ACCENT if backend else MUTED)
+        if backend or info.get('starting'):
+            lines = [f"{engine_name} · {info.get('listen') or info.get('url', model_server.local_url()).removeprefix('http://')}"]
             lines[0] += f' · PID {info["pid"]}' if info.get('pid') else ''
             if info.get('lan_urls'):
                 lines.append(tr('Сеть: {addresses}', addresses=', '.join(u.removeprefix('http://').removesuffix('/v1') for u in info['lan_urls'])))
@@ -1215,7 +1262,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         value.configure(text=title if len(title) < 45 else title[:42]+'…', text_color=TEXT if names else MUTED)
         loading = (self.backend_info or {}).get('loading') or []
         profile = next((m for m in profile_storage.model_profiles.values() if m.backend_model_id in running), None)
-        detail.configure(text=(tr('id: {id} · контекст {context}K', id=profile.backend_model_id, context=profile.context // 1024) if profile else
+        ctx_str = 'auto' if (profile and getattr(profile, 'seppia_ctx_auto', False)) else (f'{profile.context // 1024}K' if profile else '')
+        detail.configure(text=(tr('id: {id} · контекст {context}', id=profile.backend_model_id, context=ctx_str) if profile else
             tr('Готово моделей: {count}', count=len(running))) if running else tr('Загружается: {models}', models=', '.join(loading)) if loading else tr('Выберите модель ниже'))
         value, detail = self.dashboard_stats['agent']
         fid = self.frontend_combo.get()

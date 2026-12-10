@@ -129,7 +129,16 @@ class TrayControls:
 
     def _server_tray_text(self):
         from ..process_manager import pm
-        return pm.describe(self.backend_info) if getattr(self, 'backend_info', None) else tr('Сервер моделей: проверка…')
+        info = getattr(self, 'backend_info', None)
+        if not info:
+            return tr('Сервер моделей: проверка…')
+        if info.get('engine') == 'seppia':
+            if info.get('starting'):
+                return tr('seppia: запуск / загрузка…')
+            if info.get('online'):
+                return tr('seppia: работает ({address})', address=info.get('listen') or info.get('url', ''))
+            return tr('seppia: остановлен')
+        return pm.describe(info)
 
     def _gpu_tray_text(self, uuid):
         device = self.topology.get_device_by_uuid(uuid) if self.topology else None

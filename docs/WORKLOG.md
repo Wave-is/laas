@@ -1,10 +1,38 @@
 # Work log
 
+## 2026-12-10 — Интеграция инференс-движка seppia
+
+1. **Схема профиля и валидация (`src/profiles_schema.py`, `src/validation.py`, `src/model_library.py`)**:
+   - В `ModelProfile` добавлены параметры `seppia_*` (`seppia_executable`, `seppia_host`, `seppia_port`, `seppia_device`, `seppia_ctx_auto`, `seppia_vram_budget`, `seppia_kv_quant`, `seppia_embed_host`, `seppia_drafter`, `seppia_drafter_path`, `seppia_vision_mode`, `seppia_temperature`, `seppia_top_p`, `seppia_qcache_dir`, `seppia_indexer_budget`) и свойство `effective_endpoint`.
+   - Обновлены `validate_registry`, `build_profile` и `validate_profile` с сохранением совместимости для существующих профилей `llama_cpp` и `strata`.
+
+2. **Адаптер движка `seppia` и жизненный цикл (`src/engines/seppia.py`, `src/process_manager.py`, `src/gpu_modes.py`, `src/compatibility.py`, `src/diagnostics.py`, `src/model_backend.py`)**:
+   - Реализован `SeppiaEngine(BaseEngine)`, автопоиск `seppia.exe`, проверка `cublasLt64_*.dll`, проверка 2-шардовых GGUF (`*-00001-of-00002.gguf`), валидация `dflash2/model.safetensors`, пресеты (`8 ГБ VRAM`, `12–16 ГБ VRAM`, `24 ГБ+ VRAM`), проверка свободной RAM с подсказкой `wsl --shutdown` при активном `vmmemWSL`, генератор CLI-аргументов и переменных окружения (`SEPPIA_QCACHE_DIR`, `SEPPIA_INDEXER_BUDGET`), парсер логов (`ready in ...`, pinned RAM, `unsupported ggml_type`, OOM).
+   - В `ProcessManager` и `ProfileExecutionManager` добавлен фоновый запуск (`CREATE_NO_WINDOW`), опрос готовности `GET /v1/models`, остановка/выгрузка и безопасное переключение между `llama-swap` ↔ `seppia`.
+
+3. **Агенты, UI, локализация и тесты (`src/agents/qwen_code/adapter.py`, `src/agents/local_provider.py`, `src/ui/`, `locales/`, `tests/test_seppia.py`)**:
+   - Для Qwen Code (`~/.qwen/settings.json`) настроены `baseUrl`, `timeout: 600000`, `capabilities.thinking: true`, `samplingParams`, и `env.QWEN_STREAM_IDLE_TIMEOUT_MS: "0"`.
+   - В `ModelDialog`, `ModelsPage`, Dashboard и Tray добавлены выбор движка `seppia`, быстрые пресеты, предупреждение по RAM и отображение статусов `Starting / Loading...` → `Ready`.
+   - Переведены все новые строки в `locales/en/` и `locales/uk/`.
+   - Проверено: `python -m pytest -q` (312 passed), `python main.pyw --doctor` (exit code 0).
+
+## 2026-12-06 — Квалификация профилей Qwen Uncensored
+
+Четыре профиля Qwen 4 / 3.8 Uncensored с vision, Flash Attention, 224K–256K
+установлены в LAAS и Qwen Desktop. Все обработали 214 362–214 363 токена.
+У Qwen 4 Dual с MTP2 измерено 67,9 ток/с после подачи длинного промпта,
+у Qwen 4 Single с четырьмя слоями экспертов в RAM — 29,5 ток/с.
+Локальный launcher llama.cpp b13019 включён через штатную настройку runtime_dir.
+Запущен LAAS с новым реестром и выбран Qwen 4 Dual.
+
 ## 2026-12-06 — Команды GPU в трее
 
 Восстановлена маршрутизация в общий диалог GPU. Очередь сохраняет результаты
 операций, а параллельная остановка не снимает блокировку незавершённого
-действия. В трее видно название операции. 66 целевых тестов прошли.
+действия. В трее видно название операции. 66 целевых и 306 полных тестов
+прошли. Actions 47623927300 опубликовал beta.33; официальный Setup
+установлен. Штатные ярлыки целевого пользователя ведут на beta.33,
+старая системная панель и её общий ярлык отключены, helper сохранён.
 
 ## 2026-12-05 — Восстановление запуска после обновления
 

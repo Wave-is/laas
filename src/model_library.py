@@ -206,11 +206,14 @@ def default_context(info):
 
 
 def build_profile(*, id, name, weights_path, models_dir=None, mmproj_path=None, context=32768, kv_type='f16',
-                  gpu=GPU_ALL, vision=False, status='manual', quant='', estimate=None, base=None):
+                  gpu=GPU_ALL, vision=False, status='manual', quant='', estimate=None, base=None,
+                  provider_type=None, **extra):
     """New ModelProfile (or an edited copy of base) from dialog fields."""
     profile = deepcopy(base) if base else ModelProfile(id=id, name=name, weights_path='', split_mode='layer')
     before = profile.to_dict() if base else None
     profile.name = name.strip()
+    if provider_type:
+        profile.provider_type = provider_type
     def stored(value, original):
         # An unchanged file keeps the spelling the profile already had (absolute or relative).
         if value and original and norm(resolve(original, models_dir)) == norm(value):
@@ -223,8 +226,18 @@ def build_profile(*, id, name, weights_path, models_dir=None, mmproj_path=None, 
     profile.vision = bool(vision)
     profile.status = status
     profile.quant = quant or profile.quant
+    for key, value in extra.items():
+        if key in ModelProfile.__dataclass_fields__ and value is not None:
+            setattr(profile, key, value)
+    if profile.provider_type == 'seppia':
+        profile.endpoint = profile.effective_endpoint
+        profile.reasoning = True
+        if profile.seppia_vision_mode in ('on', 'auto'):
+            profile.vision = True
+        elif profile.seppia_vision_mode == 'off':
+            profile.vision = False
     modalities = [m for m in (profile.modalities or ['text']) if m != 'image']
-    profile.modalities = modalities + ['image'] if vision else modalities
+    profile.modalities = modalities + ['image'] if profile.vision else modalities
     apply_gpu_choice(profile, gpu)
     # VRAM requirements follow the estimate for new profiles and when the load-relevant fields change.
     relevant = ('weights_path', 'mmproj_path', 'context', 'kv_type', 'vision', 'min_gpu_count', 'gpu_selection_policy')
@@ -234,7 +247,7 @@ def build_profile(*, id, name, weights_path, models_dir=None, mmproj_path=None, 
         count = max(1, profile.min_gpu_count)
         profile.min_free_vram_per_gpu_mib = min(8192, need // count // 2)
     if not base:
-        profile.startup_key = profile.id
+        profile.startup_key = extra.get('startup_key') or profile.id
         profile.qualified = False
     elif before != profile.to_dict():
         profile.qualified = False
@@ -248,14 +261,24 @@ def validate_profile(profile, profiles):
         raise ValueError(tr('Укажите название модели'))
     if not re.fullmatch(r'[A-Za-z0-9._-]{1,120}', profile.id or ''):
         raise ValueError(tr('id может содержать только латинские буквы, цифры, точку, дефис и подчёркивание'))
-    if profile.context < 512:
-        raise ValueError(tr('Контекст должен быть не меньше 512 токенов'))
-    if profile.kv_type not in gguf.KV_BYTES:
-        raise ValueError(tr('Неизвестный тип KV-кэша: {kind}', kind=profile.kv_type))
-    if not profile.weights_path:
-        raise ValueError(tr('Выберите файл модели .gguf'))
-    if profile.vision and not profile.mmproj_path:
-        raise ValueError(tr('Для изображений нужен файл mmproj'))
+    if profile.provider_type == 'seppia':
+        if not profile.seppia_ctx_auto and profile.context < 512:
+            raise ValueError(tr('Контекст должен быть не меньше 512 токенов'))
+        if profile.seppia_kv_quant not in ('seal2', 'seal3', 'seal4', 'fp8', 'int8', 'bf16'):
+            raise ValueError(tr('Неизвестный тип KV-кэша seppia: {kind}', kind=profile.seppia_kv_quant))
+        if not profile.weights_path:
+            raise ValueError(tr('Выберите файл модели .gguf'))
+        if profile.seppia_vision_mode == 'on' and profile.vision and not profile.mmproj_path:
+            raise ValueError(tr('Для изображений в режиме vision=on нужен файл mmproj'))
+    else:
+        if profile.context < 512:
+            raise ValueError(tr('Контекст должен быть не меньше 512 токенов'))
+        if profile.kv_type not in gguf.KV_BYTES:
+            raise ValueError(tr('Неизвестный тип KV-кэша: {kind}', kind=profile.kv_type))
+        if not profile.weights_path:
+            raise ValueError(tr('Выберите файл модели .gguf'))
+        if profile.vision and not profile.mmproj_path:
+            raise ValueError(tr('Для изображений нужен файл mmproj'))
     rows = [p.to_dict() for p in profiles if p.id != profile.id] + [profile.to_dict()]
     validate_registry('model_profiles.yaml', rows)
 

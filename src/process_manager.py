@@ -1,12 +1,15 @@
-"""The model server (llama-swap) lifecycle. Every start uses the Station-generated configuration."""
+"""The model server (llama-swap and seppia) lifecycle. Every start uses Station configuration."""
+import socket
 import time
 from pathlib import Path
 from . import model_server
 from .supervisor import supervisor
 from .engines.llama_swap import LlamaSwapEngine
+from .engines.seppia import SeppiaEngine, build_seppia_command, find_seppia_executable, parse_seppia_log
 from .i18n import tr
 
 KEY = 'service:llama-swap'
+SEPPIA_KEY = 'service:seppia'
 
 
 def _result(success, message, **details):
@@ -14,8 +17,96 @@ def _result(success, message, **details):
 
 
 class ProcessManager:
+    def __init__(self):
+        self._seppia_meta = {
+            'profile_id': None,
+            'model_id': None,
+            'host': '127.0.0.1',
+            'port': 8080,
+            'executable': '',
+            'state': 'STOPPED',
+        }
+
     def is_llama_swap_running(self):
         return LlamaSwapEngine().is_online()
+
+    def _is_port_listening(self, port):
+        try:
+            import psutil
+            for connection in psutil.net_connections('tcp'):
+                if connection.status == 'LISTEN' and connection.laddr and connection.laddr.port == port:
+                    return True
+            return False
+        except Exception:
+            try:
+                with socket.create_connection(('127.0.0.1', int(port)), timeout=0.3):
+                    return True
+            except OSError:
+                return False
+
+    def is_seppia_running(self, host=None, port=None):
+        h = (host or self._seppia_meta.get('host') or '127.0.0.1').strip()
+        p = int(port or self._seppia_meta.get('port') or 8080)
+        return SeppiaEngine(f'http://{h}:{p}').is_online()
+
+    def seppia_info(self, online=None):
+        host = (self._seppia_meta.get('host') or '127.0.0.1').strip()
+        port = int(self._seppia_meta.get('port') or 8080)
+        url = f'http://{host}:{port}'
+        status = supervisor.status(SEPPIA_KEY)
+        online = self.is_seppia_running(host, port) if online is None else online
+        starting = bool(status['running'] and not online and self._seppia_meta.get('state') == 'STARTING')
+        log_path = supervisor.records.get(SEPPIA_KEY, {}).get('log')
+        parsed = parse_seppia_log(supervisor.tail(SEPPIA_KEY, limit=8000)) if (status['running'] or log_path) else {}
+        models = SeppiaEngine(url).list_models() if online else []
+        model_id = self._seppia_meta.get('model_id')
+        if not models and online and model_id:
+            models = [model_id]
+        exe = self._seppia_meta.get('executable') or str(find_seppia_executable() or '')
+        return {
+            'engine': 'seppia',
+            'online': online,
+            'starting': starting,
+            'owned': status['owned'],
+            'pid': status['pid'] or (self._listener_port(port)[0] if online else None),
+            'url': url,
+            'api_url': url + '/v1',
+            'listen': f'{host}:{port}',
+            'lan': host in ('0.0.0.0', '::'),
+            'lan_urls': [],
+            'config_path': '',
+            'stale_config': False,
+            'log': log_path,
+            'executable': exe,
+            'running_models': models,
+            'loading': [model_id] if (starting and model_id) else [],
+            'seppia_status': parsed,
+        }
+
+    def _listener_port(self, port):
+        try:
+            import psutil
+            for connection in psutil.net_connections('tcp'):
+                if connection.status == 'LISTEN' and connection.laddr and connection.laddr.port == port:
+                    ip = connection.laddr.ip
+                    return connection.pid, ('0.0.0.0' if ip in ('0.0.0.0', '::') else ip) + f':{port}'
+        except Exception:
+            pass
+        return None, None
+
+    def active_backend_info(self):
+        seppia_status = supervisor.status(SEPPIA_KEY)
+        if seppia_status['running'] or self._seppia_meta.get('state') in ('STARTING', 'READY'):
+            s_info = self.seppia_info()
+            if s_info['online'] or s_info['starting']:
+                return s_info
+        swap_online = self.is_llama_swap_running()
+        info = self.backend_info(swap_online)
+        info['engine'] = 'llama-swap'
+        info['starting'] = False
+        info['running_models'] = []
+        info['loading'] = []
+        return info
 
     def _owned_command(self):
         process = supervisor.owned_process(KEY)
@@ -139,21 +230,98 @@ class ProcessManager:
         return _result(False, tr('Не удалось остановить {server} (PID {pid}): {error}',
             server=model_server.SERVER_TITLE, pid=pid, error=result['message']))
 
+    def start_seppia(self, profile):
+        """Start seppia.exe in background with CREATE_NO_WINDOW and poll GET /v1/models until ready."""
+        host = (getattr(profile, 'seppia_host', '127.0.0.1') or '127.0.0.1').strip()
+        port = int(getattr(profile, 'seppia_port', 8080) or 8080)
+        if self.is_seppia_running(host, port):
+            if not supervisor.status(SEPPIA_KEY)['owned']:
+                pid = self._listener_port(port)[0]
+                return _result(False, tr('Порт {port} уже занят внешним процессом seppia{pid}. Остановите его перед запуском.',
+                    port=port, pid=f' (PID {pid})' if pid else ''))
+            stopped = self.stop_seppia()
+            if not stopped['Success']:
+                return stopped
+        try:
+            argv, env, warnings = build_seppia_command(profile)
+        except Exception as exc:
+            self._seppia_meta['state'] = 'ERROR'
+            return _result(False, str(exc))
+        Path(env['SEPPIA_QCACHE_DIR']).mkdir(parents=True, exist_ok=True)
+        self._seppia_meta = {
+            'profile_id': profile.id,
+            'model_id': profile.backend_model_id,
+            'host': host,
+            'port': port,
+            'executable': argv[0],
+            'state': 'STARTING',
+        }
+        supervisor.start(SEPPIA_KEY, argv, cwd=str(Path(argv[0]).parent), env=env, visible=False)
+        engine = SeppiaEngine(f'http://{host}:{port}')
+        timeout_sec = max(int(getattr(profile, 'startup_timeout', 240) or 240), 90)
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            if not supervisor.status(SEPPIA_KEY)['running']:
+                self._seppia_meta['state'] = 'ERROR'
+                tail = supervisor.tail(SEPPIA_KEY, limit=8000)
+                parsed = parse_seppia_log(tail)
+                log_path = supervisor.records.get(SEPPIA_KEY, {}).get('log', '')
+                err_detail = '; '.join(parsed.get('errors') or [])
+                if err_detail:
+                    return _result(False, tr('seppia завершился с ошибкой: {error}. Журнал: {log}', error=err_detail, log=log_path))
+                return _result(False, tr('seppia завершился до готовности (порт {port}). Журнал: {log}', port=port, log=log_path))
+            if engine.is_online():
+                self._seppia_meta['state'] = 'READY'
+                info = self.seppia_info(True)
+                return _result(True, tr('seppia запущен: {url} (PID {pid}).', url=info['api_url'], pid=info['pid']),
+                    Info=info, Warnings=warnings)
+            time.sleep(0.5)
+        self.stop_seppia()
+        self._seppia_meta['state'] = 'ERROR'
+        return _result(False, tr('seppia не ответил за {seconds} секунд на http://{host}:{port}/v1/models. Журнал: {log}',
+            seconds=timeout_sec, host=host, port=port, log=supervisor.records.get(SEPPIA_KEY, {}).get('log', '')))
+
+    def stop_seppia(self):
+        host = (self._seppia_meta.get('host') or '127.0.0.1').strip()
+        port = int(self._seppia_meta.get('port') or 8080)
+        if not supervisor.status(SEPPIA_KEY)['running'] and not self.is_seppia_running(host, port):
+            self._seppia_meta['state'] = 'STOPPED'
+            return _result(True, tr('seppia уже остановлен.'))
+        if self.is_seppia_running(host, port) and not supervisor.status(SEPPIA_KEY)['owned']:
+            pid = self._listener_port(port)[0]
+            return _result(False, tr('seppia на http://{host}:{port} запущен не Station{pid}. Остановите его вручную.',
+                host=host, port=port, pid=f' (PID {pid})' if pid else ''))
+        pid = supervisor.status(SEPPIA_KEY)['pid']
+        result = supervisor.stop(SEPPIA_KEY, timeout=10)
+        if result['success']:
+            release_deadline = time.monotonic() + 5.0
+            while time.monotonic() < release_deadline and self._is_port_listening(port):
+                time.sleep(0.2)
+            self._seppia_meta['state'] = 'STOPPED'
+            return _result(True, tr('seppia остановлен (PID {pid}), порт {port} и память освобождены.', pid=pid, port=port))
+        return _result(False, tr('Не удалось остановить seppia (PID {pid}): {error}', pid=pid, error=result['message']))
+
     def free_gpu(self):
         # No kill-by-name fallback. Backend API manages its own models.
+        ok = True
+        if supervisor.status(SEPPIA_KEY)['running'] or self.is_seppia_running():
+            if supervisor.status(SEPPIA_KEY)['owned']:
+                ok = self.stop_seppia()['Success']
+            else:
+                return False
         if self.is_llama_swap_running() and not supervisor.status(KEY)['owned']:
             return False
         if not self.is_llama_swap_running():
-            return True
+            return ok
         engine = LlamaSwapEngine()
         if not engine.unload_models():
             # Some Windows llama-swap builds cannot signal a CREATE_NO_WINDOW child.
             # Only the independently identified Station-owned process tree may be stopped.
-            return self.stop_llama_swap()['Success']
+            return self.stop_llama_swap()['Success'] and ok
         try:
             if not engine.request('/running', timeout=5).get('running', []):
-                return True
-            return self.stop_llama_swap()['Success']
+                return ok
+            return self.stop_llama_swap()['Success'] and ok
         except Exception:
             return False
 

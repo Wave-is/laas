@@ -71,18 +71,35 @@ class QwenCodeAdapter(AgentRuntimeAdapter):
             return unsupported(tr('Формат настроек этой версии Qwen Code не распознан — автоматическая настройка модели отключена.'))
         entries = []
         seen_keys = set()
+        has_seppia = False
         for model in models:
             if model.id == 'none' or model.status == 'disabled':
                 continue
-            key = (model.backend_model_id, model.endpoint)
+            endpoint = getattr(model, 'effective_endpoint', model.endpoint)
+            key = (model.backend_model_id, endpoint)
             seen_keys.add(key)
-            entries.append({'id': model.backend_model_id, 'name': model.name,
-                'baseUrl': model.endpoint, 'envKey': 'LOCAL_AGENT_STATION_API_KEY',
-                'generationConfig': {'contextWindowSize': model.context,
-                    'timeout': model.startup_timeout * 1000, 'maxRetries': 0,
-                    'modalities': {'image': bool(model.vision and model.qualified)}},
-                'capabilities': {'vision': bool(model.vision and model.qualified),
-                    'agent': bool(model.tool_calling and model.qualified)}})
+            if model.provider_type == 'seppia':
+                has_seppia = True
+                vision_on = bool(model.vision or getattr(model, 'seppia_vision_mode', 'off') in ('on', 'auto'))
+                entries.append({'id': model.backend_model_id, 'name': model.name,
+                    'baseUrl': endpoint, 'envKey': 'LOCAL_AGENT_STATION_API_KEY',
+                    'generationConfig': {'contextWindowSize': model.context,
+                        'timeout': max(600000, model.startup_timeout * 1000), 'maxRetries': 0,
+                        'samplingParams': {
+                            'temperature': float(getattr(model, 'seppia_temperature', 1.0)),
+                            'top_p': float(getattr(model, 'seppia_top_p', 0.95)),
+                            'max_tokens': 16384,
+                        },
+                        'modalities': {'image': vision_on}},
+                    'capabilities': {'thinking': True, 'vision': vision_on, 'agent': True}})
+            else:
+                entries.append({'id': model.backend_model_id, 'name': model.name,
+                    'baseUrl': endpoint, 'envKey': 'LOCAL_AGENT_STATION_API_KEY',
+                    'generationConfig': {'contextWindowSize': model.context,
+                        'timeout': model.startup_timeout * 1000, 'maxRetries': 0,
+                        'modalities': {'image': bool(model.vision and model.qualified)}},
+                    'capabilities': {'vision': bool(model.vision and model.qualified),
+                        'agent': bool(model.tool_calling and model.qualified)}})
         local_ids = {m.backend_model_id for m in models if m.id != 'none' and m.status != 'disabled'}
         # Append models discovered from remote cluster nodes
         for rm in (cluster_models or []):
@@ -100,30 +117,38 @@ class QwenCodeAdapter(AgentRuntimeAdapter):
                     'modalities': {'image': rm.vision}},
                 'capabilities': {'vision': rm.vision, 'agent': rm.tool_calling}})
         path = self.get_config_locations().data['user']
-        preview = preview_merge(path, [(['modelProviders', MANAGED_ID], entries),
+        updates = [(['modelProviders', MANAGED_ID], entries),
             (['providerProtocol', MANAGED_ID], 'openai'),
-            (['env', 'LOCAL_AGENT_STATION_API_KEY'], 'local-station')])
+            (['env', 'LOCAL_AGENT_STATION_API_KEY'], 'local-station')]
+        if has_seppia:
+            updates.append((['env', 'QWEN_STREAM_IDLE_TIMEOUT_MS'], '0'))
+        preview = preview_merge(path, updates)
         return Result(Support.SUPPORTED, data=preview)
 
     def configure_model_binding(self, model):
         if not self.schema_confirmed:
             return unsupported(tr('Формат настроек этой версии Qwen Code не распознан — автоматическая настройка модели отключена.'))
-        return Result(Support.SUPPORTED, data=preview_merge(self.get_config_locations().data['user'], [
-            (['model', 'name'], model.backend_model_id), (['model', 'baseUrl'], model.endpoint),
+        endpoint = getattr(model, 'effective_endpoint', model.endpoint)
+        updates = [
+            (['model', 'name'], model.backend_model_id), (['model', 'baseUrl'], endpoint),
             (['security', 'auth', 'selectedType'], 'openai'),
-            (['env', 'LOCAL_AGENT_STATION_API_KEY'], 'local-station')]))
+            (['env', 'LOCAL_AGENT_STATION_API_KEY'], 'local-station')]
+        if model.provider_type == 'seppia':
+            updates.append((['env', 'QWEN_STREAM_IDLE_TIMEOUT_MS'], '0'))
+        return Result(Support.SUPPORTED, data=preview_merge(self.get_config_locations().data['user'], updates))
 
     def binding_ready(self, model):
         try:
             doc = read_document(Path(self.get_config_locations().data['user']), {})
         except Exception:
             return False
+        endpoint = getattr(model, 'effective_endpoint', model.endpoint)
         entries = doc.get('modelProviders', {}).get(MANAGED_ID, [])
         listed = any(isinstance(e, dict) and e.get('id') == model.backend_model_id and
-                     e.get('baseUrl') == model.endpoint for e in entries)
+                     e.get('baseUrl') == endpoint for e in entries)
         selected = doc.get('model', {})
         return (listed and selected.get('name') == model.backend_model_id and
-                selected.get('baseUrl') == model.endpoint and
+                selected.get('baseUrl') == endpoint and
                 doc.get('security', {}).get('auth', {}).get('selectedType') == 'openai')
 
     def list_model_bindings(self):
@@ -149,10 +174,12 @@ class QwenCodeAdapter(AgentRuntimeAdapter):
             required = ('--model', '--openai-base-url', '--auth-type')
             if not all(flag in self.help_text for flag in required):
                 return unsupported(tr('Эта версия Qwen Code не поддерживает выбор модели при запуске (--model, --openai-base-url, --auth-type). Обновите Qwen Code.'))
-            args += ['--model', model.backend_model_id, '--openai-base-url', model.endpoint, '--auth-type', 'openai']
+            args += ['--model', model.backend_model_id, '--openai-base-url', getattr(model, 'effective_endpoint', model.endpoint), '--auth-type', 'openai']
         try:
             environment = dict(self.process_environment(), LOCAL_AGENT_STATION_API_KEY='local-station',
                 OPENAI_API_KEY='local-station', QWEN_HOME=str(Path(self.get_config_locations().data['user']).parent))
+            if model and model.provider_type == 'seppia':
+                environment['QWEN_STREAM_IDLE_TIMEOUT_MS'] = '0'
             return Result(Support.SUPPORTED, data=supervisor.start('agent:' + self.id, args, cwd=workspace,
                 env=environment, visible=True))
         except Exception as exc:

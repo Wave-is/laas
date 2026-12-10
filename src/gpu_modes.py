@@ -193,6 +193,10 @@ class ProfileExecutionManager:
 
     def _execute_plan(self, plan, top, changes, gpu_profile_id=None):
         use_service = gpu_service_client.is_service_running()
+        if supervisor.status('service:seppia').get('running') or getattr(pm, 'is_seppia_running', lambda: False)():
+            stopped_seppia = pm.stop_seppia()
+            if not stopped_seppia['Success']:
+                return {'Success': False, 'Message': tr('{reason} Затем повторите переключение GPU.', reason=stopped_seppia['Message'])}
         if pm.is_llama_swap_running():
             stopped = pm.stop_llama_swap()
             if not stopped['Success']:
@@ -328,6 +332,59 @@ class ProfileExecutionManager:
                     return {'Success': False, 'Message': str(exc)}
             top = self.get_current_topology()
             hw_profile = self.get_active_gpu_profile()
+            if model.provider_type == 'seppia':
+                from .engines.seppia import find_seppia_executable
+                seppia_exe = find_seppia_executable(model.seppia_executable)
+                signature = launch_signature(model, hw_profile, seppia_exe and str(seppia_exe), top)
+                host = (model.seppia_host or '127.0.0.1').strip()
+                port = int(model.seppia_port or 8080)
+                if auto_start and config.get('active_model_signature') == signature and supervisor.status('service:seppia')['owned'] and pm.is_seppia_running(host, port):
+                    config.set('active_model_profile', model.id)
+                    return {'Success': True, 'Message': tr('Модель «{name}» уже загружена (seppia): {url}, id «{model_id}»',
+                        name=model.name, url=model.effective_endpoint, model_id=model.backend_model_id)}
+                if auto_start:
+                    stopped_any = False
+                    if pm.is_llama_swap_running():
+                        if not supervisor.status('service:llama-swap')['owned']:
+                            return {'Success': False, 'Message': tr('{status}. Остановите llama-swap перед запуском seppia.', status=pm.describe())}
+                        stopped = pm.stop_llama_swap()
+                        if not stopped['Success']:
+                            return stopped
+                        self.engine._active_model = None
+                        stopped_any = True
+                    if supervisor.status('service:seppia').get('running') or getattr(pm, 'is_seppia_running', lambda *_: False)(host, port):
+                        stopped_seppia = pm.stop_seppia()
+                        if not stopped_seppia['Success']:
+                            return stopped_seppia
+                        stopped_any = True
+                    if stopped_any:
+                        config.update({'active_model_profile': 'none', 'active_preset': None})
+                        hardware.reinit()
+                        top = topology_engine.discover_live(force=True)
+                evaluation = compatibility_evaluator.evaluate(model, top, hw_profile)
+                if not evaluation.can_run:
+                    return {'Success': False, 'Message': evaluation.summary, 'Evaluation': evaluation.to_dict()}
+                if not auto_start:
+                    config.set('selected_model_profile', model.id)
+                    return {'Success': True, 'Message': tr('Модель «{name}» выбрана (seppia); сервер не запускался', name=model.name)}
+                started = pm.start_seppia(model)
+                if not started.get('Success'):
+                    config.update({'active_model_profile': 'none', 'active_preset': None})
+                    return started
+                config.update({'active_model_profile': model.id, 'selected_model_profile': model.id,
+                    'active_model_signature': signature, 'active_preset': None})
+                gpus = ', '.join(f'GPU {g.index}' for g in evaluation.assigned_gpus) or f'CUDA:{model.seppia_device}'
+                warnings = list(evaluation.warnings) + list(started.get('Warnings') or [])
+                return {'Success': True, 'Message': tr('Модель «{name}» загружена через seppia ({gpus}) и отвечает: {url}, id «{model_id}»',
+                    name=model.name, gpus=gpus, url=model.effective_endpoint, model_id=model.backend_model_id),
+                    'Evaluation': evaluation.to_dict(), 'Warnings': warnings}
+            if auto_start and (supervisor.status('service:seppia').get('running') or getattr(pm, 'is_seppia_running', lambda: False)()):
+                stopped_seppia = pm.stop_seppia()
+                if not stopped_seppia['Success']:
+                    return stopped_seppia
+                config.update({'active_model_profile': 'none', 'active_preset': None})
+                hardware.reinit()
+                top = topology_engine.discover_live(force=True)
             server_exe = model_server.llama_server_executable()
             signature = launch_signature(model, hw_profile, server_exe and str(server_exe), top)
             if auto_start and pm.is_llama_swap_running():
@@ -422,10 +479,17 @@ class ProfileExecutionManager:
                 return {'Success': False, 'Message': str(exc)}
     def stop_backend(self):
         with self._lock:
+            seppia_res = None
+            if supervisor.status('service:seppia').get('running') or getattr(pm, 'is_seppia_running', lambda: False)():
+                seppia_res = pm.stop_seppia()
+                if not seppia_res['Success']:
+                    return seppia_res
             result = pm.stop_llama_swap()
             if result['Success']:
                 self.engine._active_model = None
                 config.update({'active_model_profile': 'none', 'active_preset': None})
+                if seppia_res and not pm.is_llama_swap_running():
+                    return seppia_res
             return result
     def apply_preset(self, preset_id):
         with self._lock:

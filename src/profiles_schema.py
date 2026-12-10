@@ -126,13 +126,38 @@ class ModelProfile:
     health_check: str = "chat"
     tags: List[str] = field(default_factory=list)
     qualified: bool = False
+    seppia_executable: str = ""
+    seppia_host: str = "127.0.0.1"
+    seppia_port: int = 8080
+    seppia_device: int = 0
+    seppia_ctx_auto: bool = False
+    seppia_vram_budget: str = "auto"
+    seppia_kv_quant: str = "seal2"
+    seppia_embed_host: bool = True
+    seppia_drafter: str = "none"
+    seppia_drafter_path: str = ""
+    seppia_vision_mode: str = "off"
+    seppia_temperature: float = 1.0
+    seppia_top_p: float = 0.95
+    seppia_qcache_dir: str = ""
+    seppia_indexer_budget: int = 1024
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
     @property
     def backend_model_id(self):
+        if self.provider_type == 'seppia':
+            return self.startup_key or self.id
         return self.id if self.provider_type in ('llama_cpp', 'strata') else (self.startup_key or self.id)
+
+    @property
+    def effective_endpoint(self) -> str:
+        if self.provider_type == 'seppia':
+            host = (self.seppia_host or '127.0.0.1').strip()
+            port = int(self.seppia_port or 8080)
+            return f"http://{host}:{port}/v1"
+        return self.endpoint
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> 'ModelProfile':
