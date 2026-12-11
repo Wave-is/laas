@@ -11,7 +11,12 @@
    - На Dashboard добавлен переключатель движка профиля в 1 клик (`llama.cpp` | `seppia`), кнопка `Параметры движка…`, открытие `ModelDialog` для выбранного профиля по `🔧`, динамические заголовки и подсказки (`СЕРВЕР МОДЕЛЕЙ · SEPPIA` / `LLAMA-SWAP`) и префикс `[Seppia]` в списке профилей.
    - На странице «Модели» добавлены кнопки «Добавить модель (Seppia)» и «Переключить движок»; в «Настройки → Папки и сервер моделей» добавлена диагностика `seppia.exe`.
    - `ProfileExecutionManager.start_backend()` теперь учитывает движок выбранного профиля (`seppia` или `llama-swap`) и останавливает прежний движок при переключении.
-   - Проверено: `pytest -q` (316 passed).
+
+3. **Автономная сборка, живая проверка обновления на ПК и публикация (`v0.2.0-beta.36`)**:
+   - Полная сборка `build_installer.ps1 -EngineDir "D:\AI\QWEN_LOCAL_STACK_2026"`: `316 passed` (`pytest`), `10` проверок C# helper пройдены, упакованы `llama.cpp`, `llama-swap` и `seppia v0.5.0-empatra.1`.
+   - Собран [LocalAgentAIStation-0.2.0-beta.36-Setup-x64.exe](dist/release/LocalAgentAIStation-0.2.0-beta.36-Setup-x64.exe) (1 069 993 914 байт, коммит `dea1423a92227d6e11d39c6574a5b7183d93818e`, `SHA256: fe5b52fb0d21f0137a44f474bf7ea4c54e2126759bc68ad71343359b02c9a352`).
+   - Живое тихое обновление поверх сломанной установки в `C:\Users\iswav\AppData\Local\Programs\Local Agent AI Station`: `SetupExitCode=0`, `_internal\tcl86t.dll` заменён на `8.6.14`, `_internal\python313.dll` на `3.13.2`, `--doctor` (`DoctorExitCode=0`, `"version": "0.2.0-beta.36"`), GUI запущен и работал 10 с (`Discovered 2 models from 4 cluster LLM nodes` в `station.log`, без `TclError`).
+   - Опубликован GitHub Release `v0.2.0-beta.36` (ID `478098256`, Latest, `prerelease: False`) со всеми 5 артефактами; `releases/latest` и `src.app_updates.check('0.2.0-beta.35')` подтверждают `v0.2.0-beta.36`.
 
 ## 2026-12-10 — Автономный релиз v0.2.0-beta.35 (Latest) без прокси телеметрии `seppia`
 
