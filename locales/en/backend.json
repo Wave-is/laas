@@ -91,6 +91,7 @@
   "Tensor split не совпадает с числом выбранных GPU": "Tensor split does not match the number of selected GPUs",
   "Файл mmproj модели «{name}» не найден: {path}": "mmproj file for model “{name}” not found: {path}",
   "Сервер моделей (llama-swap)": "Model server (llama-swap)",
+  "Сервер моделей (llama-swap / seppia)": "Model server (llama-swap / seppia)",
   "Не найден llama-swap.exe или llama-server.exe ({where}). Укажите папку движка в «Настройки → Папки и сервер моделей».": "llama-swap.exe or llama-server.exe not found ({where}). Set the engine folder in “Settings → Folders and model server”.",
   "в папке движка {folder}": "in engine folder {folder}",
   "папка движка не выбрана": "engine folder not selected",

@@ -275,4 +275,48 @@ def test_check_ignores_legacy_3_0_0_alpha():
     assert res['Release']['version'] == '0.2.0-beta.11'
 
 
+def test_installer_iss_prevents_tcl_dll_version_conflict():
+    iss_path = Path(__file__).resolve().parents[1] / 'installer' / 'Station.iss'
+    text = iss_path.read_text(encoding='utf-8')
+    assert '[InstallDelete]' in text
+    assert 'Type: filesandordirs; Name: "{app}\\_internal"' in text
+    assert 'AppMutex=Local\\LocalAgentAIStation.SetupGuard' in text
+    assert 'taskkill' not in text.lower()
+    for target in (
+        'Source: "..\\dist\\LocalAgentAIStation\\*"',
+        'Source: "..\\dist\\engine\\*"',
+        'Source: "..\\src\\services\\LocalAgentGpuModeHelper.exe"',
+    ):
+        line = next((ln for ln in text.splitlines() if ln.strip().startswith(target)), '')
+        assert line, f'Missing [Files] entry: {target}'
+        assert 'ignoreversion' in line
+        assert 'comparetimestamp' not in line
+
+
+def test_apply_update_stops_owned_seppia_and_llama_swap(tmp_path, monkeypatch):
+    from src.process_manager import KEY, SEPPIA_KEY
+    from src.supervisor import supervisor
+
+    mgr = UpdateManager()
+    installer = tmp_path / 'LocalAgentAIStation-Setup-x64.exe'
+    installer.write_bytes(b'dummy_installer')
+    mgr.installer_path = installer
+
+    stopped_keys = []
+    monkeypatch.setattr(supervisor, 'status', lambda key: {'owned': key in (KEY, SEPPIA_KEY)})
+    monkeypatch.setattr(supervisor, 'stop', lambda key: (stopped_keys.append(key), {'success': True, 'message': 'ok'})[1])
+    monkeypatch.setattr('subprocess.Popen', lambda *a, **kw: type('P', (), {'pid': 1234})())
+
+    ok, _msg = mgr.apply_update(silent=True)
+    assert ok
+    assert stopped_keys == [KEY, SEPPIA_KEY]
+
+    # If stopping seppia fails, abort cleanly before spawning installer.
+    monkeypatch.setattr(supervisor, 'stop', lambda key: {'success': False, 'message': 'seppia busy'} if key == SEPPIA_KEY else {'success': True, 'message': 'ok'})
+    ok2, msg2 = mgr.apply_update(silent=True)
+    assert not ok2
+    assert 'seppia busy' in msg2
+
+
+
 

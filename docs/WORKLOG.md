@@ -1,12 +1,29 @@
 # Work log
 
-## 2026-12-10 — Удаление лишнего HTTP/SSE-прокси телеметрии `seppia`
+## 2026-12-11 — Исправление OTA-обновления (`_internal` / Tcl) и 1-клик переключение `seppia` ↔ `llama.cpp` (`v0.2.0-beta.36`)
+
+1. **Устранение сбоя запуска после OTA-обновления (`installer/Station.iss`, `src/app_updates.py`)**:
+   - Диагностирована причина сбоя `v0.2.0-beta.35` на ПК пользователя: сборка `beta.33` из GitHub Actions несла `python313.dll` (3.13.17) и `tcl86t.dll` (8.6.15), тогда как локальная сборка `beta.35` — `python313.dll` (3.13.2), `tcl86t.dll` (8.6.14) и `_tcl_data/init.tcl` (`package require -exact Tcl 8.6.14`). Из-за `comparetimestamp` без `ignoreversion` Inno Setup пропустил более старые по версии PE-DLL, вызвав конфликт `Tcl 8.6.15` vs `8.6.14`.
+   - В `installer/Station.iss` добавлен `[InstallDelete]` для `{app}\_internal` и выставлен `ignoreversion` для `LocalAgentAIStation\*`, `engine\*` и `LocalAgentGpuModeHelper.exe` (без смешивания с `comparetimestamp`).
+   - В `UpdateManager.apply_update` добавлена остановка owned `service:seppia` (`SEPPIA_KEY`) наряду с `service:llama-swap` (`KEY`).
+
+2. **Первоклассная интеграция `seppia` в UI и `start_backend()` (`src/gpu_modes.py`, `src/ui/control_center.py`, `src/ui/pages/models.py`, `src/ui/pages/model_dialogs.py`, `src/model_server.py`, `locales/`)**:
+   - На Dashboard добавлен переключатель движка профиля в 1 клик (`llama.cpp` | `seppia`), кнопка `Параметры движка…`, открытие `ModelDialog` для выбранного профиля по `🔧`, динамические заголовки и подсказки (`СЕРВЕР МОДЕЛЕЙ · SEPPIA` / `LLAMA-SWAP`) и префикс `[Seppia]` в списке профилей.
+   - На странице «Модели» добавлены кнопки «Добавить модель (Seppia)» и «Переключить движок»; в «Настройки → Папки и сервер моделей» добавлена диагностика `seppia.exe`.
+   - `ProfileExecutionManager.start_backend()` теперь учитывает движок выбранного профиля (`seppia` или `llama-swap`) и останавливает прежний движок при переключении.
+   - Проверено: `pytest -q` (316 passed).
+
+## 2026-12-10 — Автономный релиз v0.2.0-beta.35 (Latest) без прокси телеметрии `seppia`
 
 1. **Прямое подключение к `seppia.exe` (`src/process_manager.py`, `src/engines/seppia.py`, `src/profiles_schema.py`, `src/validation.py`, `src/model_backend.py`)**:
    - Удалён `src/engines/seppia_proxy.py`, поле `seppia_telemetry_compat` и элемент управления `Telemetry compat` из `ModelDialog` (`src/ui/pages/model_dialogs.py`) и каталогов `locales/en/`, `locales/uk/`.
-   - `ProcessManager.start_seppia()` снова запускает `seppia.exe` напрямую на выбранном `host:port` профиля без промежуточного прокси.
+   - `ProcessManager.start_seppia()` запускает `seppia.exe` напрямую на выбранном `host:port` профиля без промежуточного прокси.
    - Парсинг логов `seppia` (`reused=`, `prefilled=`, `accept=`, `tok_s=`, `cache_hit_pct`) и отображение метрик в Dashboard и Tray сохранены.
-   - Проверка: `python -m pytest -q` — `313 passed in 77.06s`.
+
+2. **Автономная сборка и публикация на GitHub (`v0.2.0-beta.35`)**:
+   - Полная сборка `build_installer.ps1`: `313 passed` (`pytest`), `10` проверок C# helper пройдены, упакованы `llama.cpp`, `llama-swap` и `seppia v0.5.0-empatra.1`.
+   - Собран [LocalAgentAIStation-0.2.0-beta.35-Setup-x64.exe](dist/release/LocalAgentAIStation-0.2.0-beta.35-Setup-x64.exe) (1 069 964 746 байт, коммит `0211becac4da35508decfbee806d1b947af4ed93`, `SHA256: 3e2904e60b90ad490d34993defe8982d774cccde7ef924b11987515934a62a3c`).
+   - Опубликован GitHub Release `v0.2.0-beta.35` (ID `477103587`, Latest, `prerelease: False`) со всеми 5 артефактами; `releases/latest` и `src.app_updates.check('0.2.0-beta.34')` подтверждают `v0.2.0-beta.35`.
 
 ## 2026-12-10 — Автономный релиз v0.2.0-beta.34 (Latest) и прокси телеметрии `seppia`
 

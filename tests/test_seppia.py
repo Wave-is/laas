@@ -286,3 +286,53 @@ def test_parse_seppia_log_prefix_cache():
     assert parsed['tok_s'] == 58.4
     assert parsed['cache_hit_pct'] == 75.0
 
+
+def test_start_backend_respects_seppia_and_stops_seppia_for_llama(monkeypatch):
+    from src.gpu_modes import ProfileExecutionManager
+    from src.profile_storage import profile_storage
+    from src.config import config
+
+    mgr = ProfileExecutionManager()
+    seppia_profile = ModelProfile(
+        id='seppia-backend-test',
+        name='Seppia Test',
+        weights_path='test.gguf',
+        provider_type='seppia',
+        seppia_port=8080,
+    )
+    llama_profile = ModelProfile(
+        id='llama-backend-test',
+        name='Llama Test',
+        weights_path='test.gguf',
+        provider_type='llama_cpp',
+    )
+
+    # Case 1: Selected profile uses seppia -> start_backend delegates to apply_model_profile_only
+    called = []
+    monkeypatch.setattr(config, 'get', lambda k, d=None: seppia_profile.id if k == 'selected_model_profile' else d)
+    monkeypatch.setattr(profile_storage, 'get_model_profile', lambda pid: seppia_profile if pid == seppia_profile.id else None)
+    monkeypatch.setattr(mgr, 'apply_model_profile_only', lambda pid, auto_start=True: (called.append((pid, auto_start)), {'Success': True, 'Engine': 'seppia'})[1])
+
+    res = mgr.start_backend()
+    assert res['Success']
+    assert called == [(seppia_profile.id, True)]
+
+    # Case 2: Selected profile uses llama_cpp -> stop running seppia before starting llama-swap
+    from src import gpu_modes as gm_mod
+    stop_calls = []
+    monkeypatch.setattr(config, 'get', lambda k, d=None: llama_profile.id if k == 'selected_model_profile' else d)
+    monkeypatch.setattr(profile_storage, 'get_model_profile', lambda pid: llama_profile if pid == llama_profile.id else None)
+    monkeypatch.setattr(gm_mod.supervisor, 'status', lambda key: {'running': key == 'service:seppia', 'owned': True})
+    monkeypatch.setattr(gm_mod.pm, 'is_seppia_running', lambda *a, **kw: True)
+    monkeypatch.setattr(gm_mod.pm, 'stop_seppia', lambda: (stop_calls.append('stop_seppia'), {'Success': True, 'Message': 'stopped'})[1])
+    monkeypatch.setattr(gm_mod.pm, 'is_llama_swap_running', lambda: False)
+    monkeypatch.setattr(mgr, 'get_current_topology', lambda: object())
+    monkeypatch.setattr(mgr, 'get_active_gpu_profile', lambda: object())
+    monkeypatch.setattr(mgr, '_compile', lambda top, hw: ('swap.yaml', False, {}))
+    monkeypatch.setattr(gm_mod.pm, 'start_llama_swap', lambda path: {'Success': True, 'Message': 'llama started'})
+
+    res2 = mgr.start_backend()
+    assert res2['Success']
+    assert stop_calls == ['stop_seppia']
+
+

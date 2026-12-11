@@ -152,7 +152,7 @@ def combo(parent, values, value, width=260, command=None, state='readonly'):
 class ModelDialog:
     """Add a model from a .gguf file or edit an existing profile."""
 
-    def __init__(self, app, profile=None, weights_path=None, on_saved=None):
+    def __init__(self, app, profile=None, weights_path=None, on_saved=None, initial_engine=None):
         self.app, self.base, self.on_saved = app, profile, on_saved
         self.models_dir = model_server.models_dir()
         self.info = None
@@ -167,7 +167,9 @@ class ModelDialog:
         body.pack(fill='both', expand=True, padx=4)
 
         row = field_row(body, tr('Движок инференса'))
-        initial_engine = 'seppia' if (profile and profile.provider_type == 'seppia') else 'llama_cpp'
+        initial_engine = initial_engine if initial_engine in ENGINE_LABELS else (
+            'seppia' if (profile and profile.provider_type == 'seppia') else 'llama_cpp'
+        )
         self.engine_button = ctk.CTkSegmentedButton(
             row, values=list(ENGINE_LABELS.values()),
             command=lambda _v: self._on_engine_changed(),

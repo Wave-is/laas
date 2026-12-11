@@ -11,7 +11,7 @@ from .config import config
 from .paths import data_dir
 from .i18n import tr
 
-SERVER_TITLE = tr('Сервер моделей (llama-swap)')
+SERVER_TITLE = tr('Сервер моделей (llama-swap / seppia)')
 SWAP_EXE = 'llama-swap.exe' if os.name == 'nt' else 'llama-swap'
 LLAMA_SERVER_EXE = 'llama-server.exe' if os.name == 'nt' else 'llama-server'
 SEARCH_DEPTH = 3

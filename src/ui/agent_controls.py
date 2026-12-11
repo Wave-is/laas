@@ -54,6 +54,8 @@ class AgentControls:
         self.dashboard_model_stop.configure(state='disabled' if not self.ready_model_ids else 'normal')
         if hasattr(self, 'dashboard_model_config'):
             self.dashboard_model_config.configure(state='normal' if not self.busy else 'disabled')
+        if hasattr(self, '_sync_dashboard_engine_switch'):
+            self._sync_dashboard_engine_switch()
         self.dashboard_server_start.configure(state='disabled' if self.busy or online else 'normal')
         self.dashboard_server_stop.configure(state='disabled' if not (online and info.get('owned')) else 'normal')
         if hasattr(self, 'dashboard_server_config'):

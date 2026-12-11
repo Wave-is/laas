@@ -220,5 +220,15 @@
   "{used} / {total} ГБ ({pct}%)": "{used} / {total} GB ({pct}%)",
   "Диск": "Disk",
   "{drive} {free} ГБ свободно": "{drive} {free} GB free",
-  "Сеть": "Network"
+  "Сеть": "Network",
+  "Station поддерживает два локальных движка: llama-swap (прокси, запускающий llama-server из llama.cpp) и прямой сервер seppia (KV-кэш seal2, --vram-budget, n-gram в pinned RAM). Движок выбирается в профиле модели; при переключении Station сама останавливает прежний сервер и освобождает GPU.": "Station supports two local engines: llama-swap (proxy launching llama-server from llama.cpp) and direct seppia server (seal2 KV cache, --vram-budget, n-gram in pinned RAM). Select the engine per model profile; when switching, Station stops the previous server and frees the GPU.",
+  "Параметры движка…": "Engine parameters…",
+  "Программы, которые запускают модели: llama-swap.exe, llama-server.exe (llama.cpp) и seppia.exe (empatraai/seppia). Встроенный движок ставится вместе со Station — оставьте поле пустым, чтобы использовать его. Другую папку указывайте, только если нужна своя сборка движка.": "Programs that run models: llama-swap.exe, llama-server.exe (llama.cpp), and seppia.exe (empatraai/seppia). The built-in engine is installed with Station — leave the field empty to use it. Specify another folder only if you need your own engine build.",
+  "Профиль «{name}» переключён на движок {engine}. Нажмите ▶ для запуска.": "Profile “{name}” switched to {engine}. Click ▶ to launch.",
+  "СЕРВЕР МОДЕЛЕЙ": "MODEL SERVER",
+  "Выберите модель и движок (llama.cpp через llama-swap или прямой сервер seppia). При смене движка Station сама остановит прежний сервер и освободит GPU.": "Choose a model and engine (llama.cpp via llama-swap or direct seppia server). When switching engines, Station stops the previous server and frees the GPU.",
+  "Движок профиля:": "Profile engine:",
+  "СЕРВЕР МОДЕЛЕЙ · SEPPIA": "MODEL SERVER · SEPPIA",
+  "Запустится через seppia на {address}": "Starts via seppia at {address}",
+  "Не найден seppia.exe: укажите путь в профиле или в «Настройках»": "seppia.exe not found: specify path in the model profile or Settings"
 }

@@ -311,12 +311,13 @@ class UpdateManager:
         if not self.installer_path or not self.installer_path.is_file():
             return False, tr('Файл обновления не найден. Скачайте его заново.')
 
-        from .process_manager import KEY
+        from .process_manager import KEY, SEPPIA_KEY
         from .supervisor import supervisor
-        if supervisor.status(KEY)['owned']:
-            stopped = supervisor.stop(KEY)
-            if not stopped['success']:
-                return False, stopped['message']
+        for service_key in (KEY, SEPPIA_KEY):
+            if supervisor.status(service_key).get('owned'):
+                stopped = supervisor.stop(service_key)
+                if not stopped['success']:
+                    return False, stopped['message']
 
         target_exe = str(Path(sys.executable).resolve()) if getattr(sys, 'frozen', False) else ''
         target_dir = str(Path(sys.executable).resolve().parent) if getattr(sys, 'frozen', False) else ''

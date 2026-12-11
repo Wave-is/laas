@@ -23,6 +23,7 @@ class ModelsPage:
         card = self.card(page, tr('Управление моделями'), tr('Добавляйте модели из файлов, сканируйте папку, загружайте с Hugging Face или проверяйте работу модели быстрым чатом.'))
         row = self.row(card)
         self.button(row, tr('Добавить модель'), lambda: ModelDialog(self, on_saved=self._refresh_models_text), True, width=160)
+        self.button(row, tr('Добавить модель (Seppia)'), lambda: ModelDialog(self, on_saved=self._refresh_models_text, initial_engine='seppia'), width=205)
         self.button(row, tr('Сканировать папку'), lambda: ScanDialog(self, on_add=lambda path, on_saved=None: ModelDialog(self, weights_path=path, on_saved=on_saved or self._refresh_models_text), on_saved=self._refresh_models_text), width=170)
         self.button(row, tr('Загрузить с HF ↗'), lambda: HfDialog(self, on_add=lambda path, on_saved=None: ModelDialog(self, weights_path=path, on_saved=on_saved or self._refresh_models_text), on_saved=self._refresh_models_text), width=170)
         row = self.row(card)
@@ -34,8 +35,9 @@ class ModelsPage:
         self.button(row, tr('Синхронизировать с агентами'), self._sync_models, width=230)
         row = self.row(card)
         self.test_model_combo = self.combo(row, list(profile_storage.model_profiles), config.get('selected_model_profile', config.get('active_model_profile')))
-        self.button(row, tr('Изменить профиль'), self._edit_selected_model, width=170)
-        self.button(row, tr('Загрузить и проверить модель'), self._qualify_model, width=230)
+        self.button(row, tr('Изменить профиль'), self._edit_selected_model, width=165)
+        self.button(row, tr('Переключить движок'), self._toggle_selected_model_engine, width=185)
+        self.button(row, tr('Загрузить и проверить модель'), self._qualify_model, width=220)
         self.models_text = ctk.CTkTextbox(page, height=430, fg_color=PANEL, font=('Consolas', 13))
         self.models_text.pack(fill='both', expand=True)
         self._refresh_models_text()
@@ -46,7 +48,16 @@ class ModelsPage:
         if not model or model.id == 'none':
             messagebox.showinfo(APP_NAME, tr('Выберите профиль модели для редактирования.'), parent=self)
             return
-        ModelDialog(self, profile=model, on_saved=self._refresh_models_text)
+        ModelDialog(self, profile=model, on_saved=getattr(self, '_on_model_profile_saved', self._refresh_models_text))
+
+    def _toggle_selected_model_engine(self):
+        selected = self.test_model_combo.get()
+        model = profile_storage.get_model_profile(selected)
+        if not model or model.id == 'none':
+            messagebox.showinfo(APP_NAME, tr('Выберите профиль модели для редактирования.'), parent=self)
+            return
+        target = 'llama_cpp' if model.provider_type == 'seppia' else 'seppia'
+        self._set_profile_engine(model.id, target)
 
     def _refresh_models_text(self, *_args):
         model_ids = [id for id, m in profile_storage.model_profiles.items() if id != 'none' and m.status != 'disabled']

@@ -459,9 +459,17 @@ class ProfileExecutionManager:
             raise RuntimeError(model_server.describe_missing_runtime())
         return compile_swap(list(profile_storage.model_profiles.values()), topology, hw_profile, str(server_exe))
     def start_backend(self):
-        """Start the model server without loading a model, using the generated configuration."""
+        """Start the model server for the selected engine (seppia or llama-swap)."""
+        selected_id = config.get('selected_model_profile') or config.get('active_model_profile')
+        profile = profile_storage.get_model_profile(selected_id) if selected_id else None
+        if profile and profile.id != 'none' and profile.provider_type == 'seppia':
+            return self.apply_model_profile_only(profile.id, auto_start=True)
         with self._lock:
             try:
+                if supervisor.status('service:seppia').get('running') or getattr(pm, 'is_seppia_running', lambda: False)():
+                    stopped_seppia = pm.stop_seppia()
+                    if not stopped_seppia['Success']:
+                        return stopped_seppia
                 top = self.get_current_topology()
                 path, changed, skipped = self._compile(top, self.get_active_gpu_profile())
                 info = pm.backend_info() if pm.is_llama_swap_running() else None

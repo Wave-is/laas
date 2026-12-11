@@ -60,17 +60,23 @@ def main():
         'name': f'Local Agent AI Station {VERSION}',
         'body': (
             '### English\n'
-            'Simplified `seppia` integration to connect directly to `seppia.exe` on the configured profile port '
-            '(removed the redundant HTTP/SSE telemetry proxy while keeping live log telemetry for `tok/s` and prefix cache hit % in Dashboard/Tray). '
-            'Includes the full autonomous engine suite (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`, and CUDA runtime DLLs).\n\n'
+            '- Fixed critical OTA/installer upgrade startup crash (`Tcl 8.6.15` vs `init.tcl 8.6.14` / mismatched `_internal` DLLs across Python patch versions) '
+            'by cleaning `{app}\\_internal` in `Station.iss` and enforcing `ignoreversion`, plus stopping owned `seppia` before OTA updates.\n'
+            '- Added 1-click `llama.cpp` ↔ `seppia` profile engine switching directly on Dashboard and Models, dynamic `llama-swap` / `seppia` tiles and hints in Dashboard/Services/Settings, '
+            'and `start_backend()` support for `seppia`.\n'
+            '- Autonomous build bundling `llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`, and CUDA runtime DLLs.\n\n'
             '### Русский\n'
-            'Упрощена интеграция `seppia`: `seppia.exe` теперь запускается напрямую на порту профиля '
-            '(удалён лишний HTTP/SSE-прокси телеметрии, при этом живые метрики `tok/s` и `% cache hit` из логов `seppia` в Dashboard/Tray сохранены). '
-            'Автономная сборка включает полный набор движков (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1` и CUDA runtime DLL).\n\n'
+            '- Исправлен критический сбой запуска после OTA-обновления (`Tcl 8.6.15` vs `init.tcl 8.6.14` / конфликт версий DLL в `_internal` между сборками Python): '
+            'инсталлятор очищает `{app}\\_internal` и использует `ignoreversion`, а OTA-апдейтер корректно останавливает запущенный Station `seppia`.\n'
+            '- Добавлено переключение движка `llama.cpp` ↔ `seppia` в 1 клик прямо на Dashboard («Обзор станции») и на странице «Модели», '
+            'динамический статус `llama-swap` / `seppia` на Dashboard, в «Службах» и «Настройках», а также поддержка `seppia` в `start_backend()`.\n'
+            '- Автономная сборка с полным комплектом движков (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1` и CUDA runtime DLL).\n\n'
             '### Українська\n'
-            'Спрощено інтеграцію `seppia`: `seppia.exe` тепер запускається напряму на порті профілю '
-            '(видалено зайвий HTTP/SSE-проксі телеметрії, при цьому живі метрики `tok/s` і `% cache hit` з логів `seppia` в Dashboard/Tray збережено). '
-            'Автономна збірка містить повний набір рушіїв (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1` і CUDA runtime DLL).'
+            '- Виправлено критичний збій запуску після OTA-оновлення (`Tcl 8.6.15` vs `init.tcl 8.6.14` / конфлікт версій DLL у `_internal` між збірками Python): '
+            'інсталятор очищує `{app}\\_internal` і використовує `ignoreversion`, а OTA-апдейтеp коректно зупиняє запущений Station `seppia`.\n'
+            '- Додано перемикання рушія `llama.cpp` ↔ `seppia` в 1 клік прямо на Dashboard і на сторінці «Моделі», '
+            'динамічний статус `llama-swap` / `seppia` у Dashboard, «Службах» і «Налаштуваннях», а також підтримку `seppia` у `start_backend()`.\n'
+            '- Автономна збірка з повним набором рушіїв (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1` і CUDA runtime DLL).'
         ),
         'draft': False,
         'prerelease': False,
