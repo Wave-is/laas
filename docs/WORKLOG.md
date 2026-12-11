@@ -1,5 +1,13 @@
 # Work log
 
+## 2026-12-11 — Устранение передёргивания кнопок на Dashboard (`v0.2.0-beta.37`)
+
+1. **Причина и исправление (`src/ui/control_center.py`, `src/ui/agent_controls.py`)**:
+   - При каждом фоновом тике телеметрии (~3 с) `_refresh_dashboard_buttons()` и `_sync_dashboard_engine_switch()` вызывали `configure(state=...)` на `CTkSegmentedButton` (`llama.cpp | seppia`) и `StationButton`. Внутри CustomTkinter `CTkSegmentedButton` создаёт внутренние кнопки с `width=0` в grid, поэтому повторный `configure(state=...)` вызывал 10 перерисовок и скачок ширины кнопок (`79 → 93 → 28 → 74 → 79` px).
+   - `CTkSegmentedButton` на Dashboard заменён на фиксированный pill-виджет `EngineSwitch(CTkFrame)` (`88px` + `78px`) с кэшированием состояния и значения.
+   - `StationButton.configure` и `AgentControls._refresh_agent_launch_states` пропускают повторный вызов, если `state`/`text` не изменились.
+   - Добавлен тест `test_engine_switch_and_station_button_no_flicker_on_poll` в `tests/test_seppia.py`.
+
 ## 2026-12-11 — Исправление OTA-обновления (`_internal` / Tcl) и 1-клик переключение `seppia` ↔ `llama.cpp` (`v0.2.0-beta.36`)
 
 1. **Устранение сбоя запуска после OTA-обновления (`installer/Station.iss`, `src/app_updates.py`)**:

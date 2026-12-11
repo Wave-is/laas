@@ -88,7 +88,9 @@ class AgentControls:
             stop.configure(state='normal' if can_stop else 'disabled')
             if config_btn:
                 config_btn.configure(state='normal' if not self.busy else 'disabled')
-            combo.configure(state='disabled' if self.busy else 'readonly')
+            target_combo_state = 'disabled' if self.busy else 'readonly'
+            if combo.cget('state') != target_combo_state:
+                combo.configure(state=target_combo_state)
             if running:
                 hint = (tr('Перед остановкой завершите текущую задачу агента.') if state.get('owned')
                         else tr('Он открыт не из Station — закройте его в его собственном окне.'))
@@ -98,7 +100,8 @@ class AgentControls:
                         if frontend.get('type') in ('terminal', 'vscode') else tr('Не запущен · установлен.'))
             else:
                 text = tr('Этот вариант запуска не установлен. Установите его и нажмите «Найти агенты заново».')
-            label.configure(text=text)
+            if label.cget('text') != text:
+                label.configure(text=text)
 
     def _agent_frontend_done(self, result):
         from .control_center import result_message

@@ -336,3 +336,51 @@ def test_start_backend_respects_seppia_and_stops_seppia_for_llama(monkeypatch):
     assert stop_calls == ['stop_seppia']
 
 
+def test_engine_switch_and_station_button_no_flicker_on_poll():
+    import tkinter as tk
+    import customtkinter as ctk
+    from src.ui.control_center import EngineSwitch, StationButton
+
+    try:
+        app = ctk.CTk()
+        app.withdraw()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+
+    try:
+        sw = EngineSwitch(app)
+        sw.pack()
+        btn = StationButton(app, text='Params', width=165, height=28)
+        btn.pack()
+        sw.set('seppia')
+        app.update()
+
+        widths_before = {k: b.winfo_width() for k, b in sw._buttons.items()}
+        draws = []
+        for k, b in sw._buttons.items():
+            orig = b._draw
+            b._draw = lambda *a, name=k, o=orig, **kw: (draws.append(('sw', name)), o(*a, **kw))
+        orig_btn_draw = btn._draw
+        btn._draw = lambda *a, **kw: (draws.append(('btn', 'params')), orig_btn_draw(*a, **kw))
+
+        # Simulate periodic telemetry refreshes without changing value/state
+        for _ in range(5):
+            sw.set('seppia')
+            sw.configure(state='normal')
+            btn.configure(state='normal')
+            app.update()
+
+        assert draws == []
+        assert {k: b.winfo_width() for k, b in sw._buttons.items()} == widths_before
+
+        # Actual state transition triggers a single coherent update with stable widths
+        sw.configure(state='disabled')
+        btn.configure(state='disabled')
+        app.update()
+        assert len(draws) > 0
+        assert {k: b.winfo_width() for k, b in sw._buttons.items()} == widths_before
+    finally:
+        app.destroy()
+
+
+

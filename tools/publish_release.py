@@ -60,23 +60,17 @@ def main():
         'name': f'Local Agent AI Station {VERSION}',
         'body': (
             '### English\n'
-            '- Fixed critical OTA/installer upgrade startup crash (`Tcl 8.6.15` vs `init.tcl 8.6.14` / mismatched `_internal` DLLs across Python patch versions) '
-            'by cleaning `{app}\\_internal` in `Station.iss` and enforcing `ignoreversion`, plus stopping owned `seppia` before OTA updates.\n'
-            '- Added 1-click `llama.cpp` ↔ `seppia` profile engine switching directly on Dashboard and Models, dynamic `llama-swap` / `seppia` tiles and hints in Dashboard/Services/Settings, '
-            'and `start_backend()` support for `seppia`.\n'
-            '- Autonomous build bundling `llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`, and CUDA runtime DLLs.\n\n'
+            '- Fixed 3-second UI button twitching/flickering on Dashboard (`llama.cpp | seppia` engine switcher and action buttons) '
+            'by replacing `CTkSegmentedButton` with a fixed-width, state-cached `EngineSwitch` and short-circuiting unchanged `configure(state=...)` calls.\n'
+            '- Includes 1-click `llama.cpp` ↔ `seppia` switching, OTA `_internal`/Tcl upgrade fix, and the full autonomous engine bundle (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`, CUDA DLLs).\n\n'
             '### Русский\n'
-            '- Исправлен критический сбой запуска после OTA-обновления (`Tcl 8.6.15` vs `init.tcl 8.6.14` / конфликт версий DLL в `_internal` между сборками Python): '
-            'инсталлятор очищает `{app}\\_internal` и использует `ignoreversion`, а OTA-апдейтер корректно останавливает запущенный Station `seppia`.\n'
-            '- Добавлено переключение движка `llama.cpp` ↔ `seppia` в 1 клик прямо на Dashboard («Обзор станции») и на странице «Модели», '
-            'динамический статус `llama-swap` / `seppia` на Dashboard, в «Службах» и «Настройках», а также поддержка `seppia` в `start_backend()`.\n'
-            '- Автономная сборка с полным комплектом движков (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1` и CUDA runtime DLL).\n\n'
+            '- Устранено передёргивание/мерцание кнопок на Dashboard (`llama.cpp | seppia` и кнопок управления) каждые 3 секунды: '
+            'сегментированный переключатель заменён на фиксированный `EngineSwitch` с кэшем состояния, а холостые `configure(state=...)` у `StationButton` и `AgentControls` отсекаются без перерисовки.\n'
+            '- Включает переключение `llama.cpp` ↔ `seppia` в 1 клик, исправление OTA-обновления (`_internal`/Tcl) и полный автономный набор движков (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`, CUDA DLL).\n\n'
             '### Українська\n'
-            '- Виправлено критичний збій запуску після OTA-оновлення (`Tcl 8.6.15` vs `init.tcl 8.6.14` / конфлікт версій DLL у `_internal` між збірками Python): '
-            'інсталятор очищує `{app}\\_internal` і використовує `ignoreversion`, а OTA-апдейтеp коректно зупиняє запущений Station `seppia`.\n'
-            '- Додано перемикання рушія `llama.cpp` ↔ `seppia` в 1 клік прямо на Dashboard і на сторінці «Моделі», '
-            'динамічний статус `llama-swap` / `seppia` у Dashboard, «Службах» і «Налаштуваннях», а також підтримку `seppia` у `start_backend()`.\n'
-            '- Автономна збірка з повним набором рушіїв (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1` і CUDA runtime DLL).'
+            '- Усунено смикання/мерехтіння кнопок на Dashboard (`llama.cpp | seppia` та кнопок керування) кожні 3 секунди: '
+            'сегментований перемикач замінено на фіксований `EngineSwitch` із кешем стану, а холості `configure(state=...)` у `StationButton` та `AgentControls` відсікаються без перемальовування.\n'
+            '- Містить перемикання `llama.cpp` ↔ `seppia` в 1 клік, виправлення OTA-оновлення (`_internal`/Tcl) і повний автономний набір рушіїв (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`, CUDA DLL).'
         ),
         'draft': False,
         'prerelease': False,

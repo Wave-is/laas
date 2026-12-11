@@ -89,7 +89,12 @@ class StationButton(ctk.CTkButton):
             text_color_disabled='#5d6d7e', hover_color='#71e2c2' if primary else '#364a60', **kwargs)
     def configure(self, require_redraw=False, **kwargs):
         if 'state' in kwargs:
-            kwargs['fg_color'] = ACCENT if self.primary and kwargs['state'] == 'normal' else EDGE if kwargs['state'] == 'normal' else '#1f2b37'
+            target_fg = ACCENT if self.primary and kwargs['state'] == 'normal' else EDGE if kwargs['state'] == 'normal' else '#1f2b37'
+            if (kwargs['state'] == self._state
+                    and self._fg_color == self._check_color_type(target_fg, transparency=True)
+                    and len(kwargs) == 1 and not require_redraw):
+                return
+            kwargs['fg_color'] = target_fg
         return super().configure(require_redraw=require_redraw, **kwargs)
 
 
@@ -113,6 +118,78 @@ class ProfileCombo(ctk.CTkComboBox):
             self.labels = self._labels(kwargs['values'])
             kwargs['values'] = list(self.labels.values())
         return super().configure(require_redraw=require_redraw, **kwargs)
+
+
+class EngineSwitch(ctk.CTkFrame):
+    """Fixed-width, state-cached pill switch so periodic telemetry ticks never resize or redraw it."""
+
+    def __init__(self, master, command=None, height=28):
+        super().__init__(master, fg_color='#111b25', corner_radius=7, border_width=1, border_color=EDGE)
+        self._command = command
+        self._value = 'llama.cpp'
+        self._state = 'normal'
+        self._buttons = {}
+        widths = (('llama.cpp', 88), ('seppia', 78))
+        for idx, (label, width) in enumerate(widths):
+            btn = ctk.CTkButton(
+                self,
+                text=label,
+                width=width,
+                height=max(20, height - 4),
+                corner_radius=5,
+                font=('Segoe UI', 12),
+                command=lambda val=label: self._clicked(val),
+            )
+            btn.pack(side='left', padx=(2 if idx == 0 else 1, 2 if idx == len(widths) - 1 else 1), pady=2)
+            self._buttons[label] = btn
+        self._apply_styles()
+
+    def _clicked(self, value):
+        if self._state != 'normal' or value == self._value:
+            return
+        self.set(value)
+        if self._command:
+            self._command(value)
+
+    def _apply_styles(self):
+        enabled = self._state == 'normal'
+        for value, btn in self._buttons.items():
+            selected = value == self._value
+            btn.configure(
+                fg_color=(ACCENT if enabled else EDGE) if selected else '#111b25',
+                hover_color='#71e2c2' if selected else EDGE,
+                text_color=BG if selected else TEXT,
+                text_color_disabled='#9fb1c4' if selected else '#5d6d7e',
+                state=self._state,
+            )
+
+    def get(self):
+        return self._value
+
+    def cget(self, attribute_name):
+        if attribute_name == 'state':
+            return self._state
+        return super().cget(attribute_name)
+
+    def set(self, value):
+        if value not in self._buttons or value == self._value:
+            return
+        self._value = value
+        self._apply_styles()
+
+    def configure(self, require_redraw=False, **kwargs):
+        changed = False
+        if 'command' in kwargs:
+            self._command = kwargs.pop('command')
+        if 'state' in kwargs:
+            new_state = kwargs.pop('state')
+            if new_state != self._state:
+                self._state = new_state
+                changed = True
+        if kwargs or require_redraw:
+            super().configure(require_redraw=require_redraw, **kwargs)
+        if changed:
+            self._apply_styles()
 
 class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsPage, SchedulesPage, MaintenancePage, WatchdogSection, FirstRunWizard, AgentControls, StartupControls, ServiceControls, GpuControls, TrayControls, ctk.CTk):
     def __init__(self, start_minimized=False, no_tray=False, skip_startup=False):
@@ -456,26 +533,19 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
 
         engine_row = self.row(card)
         ctk.CTkLabel(engine_row, text=tr('Движок профиля:'), text_color=MUTED, font=('Segoe UI', 12), width=130, anchor='w').pack(side='left')
-        self.dashboard_engine_switch = ctk.CTkSegmentedButton(
+        self.dashboard_engine_switch = EngineSwitch(
             engine_row,
-            values=['llama.cpp', 'seppia'],
             command=self._on_dashboard_engine_switched,
             height=28,
-            selected_color=EDGE,
-            selected_hover_color='#364a60',
-            unselected_color='#111b25',
         )
         self.dashboard_engine_switch.pack(side='left', padx=(0, 10), pady=(2, 4))
-        self.dashboard_seppia_params_btn = ctk.CTkButton(
+        self.dashboard_seppia_params_btn = StationButton(
             engine_row,
             text=tr('Параметры движка…'),
             command=self._edit_dashboard_selected_model,
             height=28,
             width=165,
             corner_radius=6,
-            fg_color=EDGE,
-            hover_color='#364a60',
-            text_color=TEXT,
         )
         self.dashboard_seppia_params_btn.pack(side='left', pady=(2, 4))
         self.controls.append(self.dashboard_seppia_params_btn)
@@ -1023,11 +1093,15 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         selected = self.model_combo.get() if hasattr(self, 'model_combo') and self.model_combo.winfo_exists() else None
         profile = profile_storage.get_model_profile(selected) if selected else None
         if profile and profile.id != 'none':
-            self.dashboard_engine_switch.configure(state='disabled' if self.busy else 'normal')
-            self.dashboard_engine_switch.set('seppia' if profile.provider_type == 'seppia' else 'llama.cpp')
+            desired_value = 'seppia' if profile.provider_type == 'seppia' else 'llama.cpp'
+            desired_state = 'disabled' if self.busy else 'normal'
         else:
-            self.dashboard_engine_switch.set('llama.cpp')
-            self.dashboard_engine_switch.configure(state='disabled')
+            desired_value = 'llama.cpp'
+            desired_state = 'disabled'
+        if self.dashboard_engine_switch.get() != desired_value:
+            self.dashboard_engine_switch.set(desired_value)
+        if self.dashboard_engine_switch.cget('state') != desired_state:
+            self.dashboard_engine_switch.configure(state=desired_state)
 
     def _on_dashboard_model_selected(self):
         selected = self.model_combo.get()
