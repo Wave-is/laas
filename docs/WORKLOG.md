@@ -8,6 +8,11 @@
    - `StationButton.configure` и `AgentControls._refresh_agent_launch_states` пропускают повторный вызов, если `state`/`text` не изменились.
    - Добавлен тест `test_engine_switch_and_station_button_no_flicker_on_poll` в `tests/test_seppia.py`.
 
+2. **Сборка и публикация (`v0.2.0-beta.37`)**:
+   - Полная сборка `build_installer.ps1 -EngineDir "D:\AI\QWEN_LOCAL_STACK_2026"`: `317 passed` (`pytest`), `10` проверок C# helper пройдены, `dist/LocalAgentAIStation/LocalAgentAIStation.exe --doctor` (exit `0`).
+   - Собран [LocalAgentAIStation-0.2.0-beta.37-Setup-x64.exe](dist/release/LocalAgentAIStation-0.2.0-beta.37-Setup-x64.exe) (`1 069 985 420` байт, `SHA256: 1259b9799773e6aa78f4c2779c17de67718ae162fbfc258c18958d809a712811`).
+   - Опубликован GitHub Release `v0.2.0-beta.37` (ID `478175590`, Latest, `prerelease: False`); `releases/latest` и OTA-проверка из `0.2.0-beta.36` подтверждают `0.2.0-beta.37`.
+
 ## 2026-12-11 — Исправление OTA-обновления (`_internal` / Tcl) и 1-клик переключение `seppia` ↔ `llama.cpp` (`v0.2.0-beta.36`)
 
 1. **Устранение сбоя запуска после OTA-обновления (`installer/Station.iss`, `src/app_updates.py`)**:
