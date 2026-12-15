@@ -1,6 +1,6 @@
 # Work log
 
-## 2026-12-15 — Выключение экрана из трея («Погасить экран») и устранение зависаний UI
+## 2026-12-15 — Выключение экрана из трея («Погасить экран») и устранение зависаний UI (`v0.2.0-beta.38`)
 
 1. **Принудительное выключение экрана (`src/display_power.py`, `src/ui/tray_controls.py`, `src/ui/control_center.py`, `locales/`)**:
    - Реализован модуль `src/display_power.py` (`turn_off_display_now`, `schedule_display_off`): отправка `PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, MONITOR_OFF)` с задержкой 450 мс в отдельном daemon-потоке (без `SendMessageW`, чтобы не зависать на подвисших сторонних окнах Windows, и без мгновенного пробуждения при отпускании кнопки мыши).
@@ -13,10 +13,11 @@
    - **Защита цикла событий и перенос блокирующих вызовов (`main.pyw`, `src/ui/control_center.py`, `src/ui/pages/models.py`, `src/ui/startup_controls.py`, `src/ui/agent_controls.py`, `src/ui/pages/logs.py`)**: `report_callback_exception` не открывает модальный `messagebox` при `state() == 'withdrawn'`; `_drain_events` ограничивает пакет по времени (40 мс / до 16 событий) и обновляет `_ui_heartbeat` с дампом стеков потоков в `_poll` при простое >15 с; перерисовки в `_update_dashboard`/`_update_server_card` кэшируются; `_preview_tray_preferences()` вызывается только на видимой странице `settings`; `_refresh_helper_status`, `WindowsStartup.status()`, `_configure_agent`, `_sync_models`, `_open_server_log` и `_launch_frontend` больше не блокируют UI-поток подпроцессами/HTTP/полным сканом процессов.
    - **Снижение фоновой нагрузки (`src/controller.py`, `src/shared_services.py`, `src/metrics_history.py`)**: `running_executables(target_names=...)` вызывает `exe()` только для совпавших по имени процессов; `SharedServices.profiles()` кэширует `services.yaml` по `(mtime_ns, size)` и отпускает `self._lock` на время HTTP `_probe()`; `MetricsSampler.sample()` не опрашивает `llama-swap` при активном `seppia`.
 
-3. **Проверка**:
+3. **Сборка, проверка и публикация (`v0.2.0-beta.38`)**:
    - Добавлен набор регрессионных тестов `tests/test_display_power_and_responsiveness.py` (9 тестов).
-   - Полный прогон `python -m pytest -q`: `326 passed in 69.54s` (включая `tests/test_i18n.py`).
-   - `python main.pyw --doctor --output ...`: exit `0`.
+   - Полная сборка `build_installer.ps1 -EngineDir "D:\AI\QWEN_LOCAL_STACK_2026"` (коммит `a0ca08dd9e959ab999a0ec792245dc1583a02287`): `326 passed` (`pytest`, включая `tests/test_i18n.py`), `10` проверок C# helper пройдены, `dist/LocalAgentAIStation/LocalAgentAIStation.exe --doctor` (exit `0`, `"version": "0.2.0-beta.38"`).
+   - Собран [LocalAgentAIStation-0.2.0-beta.38-Setup-x64.exe](dist/release/LocalAgentAIStation-0.2.0-beta.38-Setup-x64.exe) (`1 070 001 855` байт, `SHA256: b696415bd35e3bd122c9fac1411471213dd5161ab194f63f4a2281c080c3850e`).
+   - Опубликован GitHub Release `v0.2.0-beta.38` (ID `483485026`, Latest, `prerelease: False`, все 5 артефактов); `releases/latest` и `app_updates.check('0.2.0-beta.37')` подтверждают `v0.2.0-beta.38`.
 
 ## 2026-12-11 — Устранение передёргивания кнопок на Dashboard (`v0.2.0-beta.37`)
 
