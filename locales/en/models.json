@@ -196,5 +196,17 @@
   "Неизвестный тип KV-кэша seppia: {kind}": "Unknown seppia KV cache type: {kind}",
   "Для изображений в режиме vision=on нужен файл mmproj": "An mmproj file is required for images when vision=on",
   "Добавить модель (Seppia)": "Add model (Seppia)",
-  "Переключить движок": "Switch engine"
+  "Переключить движок": "Switch engine",
+  "CPU режим: контекст {ctx}, KV={kv}, слои GPU=0": "CPU mode: context {ctx}, KV={kv}, GPU layers=0",
+  "NVIDIA GPU не обнаружена: запуск seppia не рекомендуется без CUDA.": "No NVIDIA GPU detected: seppia is not recommended without CUDA.",
+  "VRAM заполнится впритык ({need} GiB / {total} GiB): закройте тяжёлые графические программы.": "VRAM will be nearly full ({need} GiB / {total} GiB): close heavy graphics apps.",
+  "seppia: ctx=auto ({ctx}), VRAM=auto, KV=seal2, embed-host={host}": "seppia: ctx=auto ({ctx}), VRAM=auto, KV=seal2, embed-host={host}",
+  "Внимание: размер модели ({weights:.1f} GiB) близок к общему объёму RAM ({ram:.1f} GiB).": "Warning: model size ({weights:.1f} GiB) is close to total system RAM ({ram:.1f} GiB).",
+  "Для экономии VRAM выбран KV-кэш q4_0 — возможно небольшое снижение точности на длинном контексте.": "q4_0 KV cache was chosen to save VRAM — long-context accuracy may decrease slightly.",
+  "Модель не помещается целиком в VRAM ({need} GiB > {total} GiB): часть слоёв уйдёт в RAM ({ngl}/{total_layers} слоёв на GPU), скорость снизится.": "Model does not fully fit in VRAM ({need} GiB > {total} GiB): some layers spill to RAM ({ngl}/{total_layers} layers on GPU), speed will drop.",
+  "Подходящих GPU не найдено: рекомендуется CPU/offload режим с ограниченным контекстом.": "No suitable GPUs found: CPU/offload mode with reduced context is recommended.",
+  "Рекомендуется: контекст {ctx}, KV={kv}, все слои на GPU ({need} GiB / {total} GiB VRAM)": "Recommended: context {ctx}, KV={kv}, all layers on GPU ({need} GiB / {total} GiB VRAM)",
+  "Частичная выгрузка: контекст {ctx}, KV={kv}, GPU слоёв={ngl}": "Partial offload: context {ctx}, KV={kv}, GPU layers={ngl}",
+  "Сначала выберите файл модели .gguf, чтобы подобрать оптимальные параметры.": "Select a .gguf model file first to calculate optimal settings.",
+  "✨ Подобрать оптимально": "✨ Auto-fit params"
 }

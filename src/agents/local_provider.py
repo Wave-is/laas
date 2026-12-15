@@ -1,6 +1,7 @@
 """OpenAI-compatible provider records shared by Pi and OpenClaw adapters."""
 import hashlib
 import re
+from ..model_server import effective_api_key
 
 
 def provider_id(model):
@@ -16,7 +17,7 @@ def provider_record(model):
     )
     max_tokens = min(16384 if is_seppia else 4096, max(1, model.context // 4))
     return {
-        'baseUrl': endpoint, 'api': 'openai-completions', 'apiKey': 'local-station',
+        'baseUrl': endpoint, 'api': 'openai-completions', 'apiKey': effective_api_key(),
         'models': [{
             'id': model.backend_model_id, 'name': model.name,
             'reasoning': True if is_seppia else bool(getattr(model, 'reasoning', False)),

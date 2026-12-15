@@ -242,8 +242,9 @@ class StationController:
             args = [str(executable), workspace]
         else:
             return {'Success': False, 'Message': tr('Неподдерживаемый способ запуска: {type}', type=frontend['type'])}
+        from .model_server import effective_api_key
         environment = adapter.process_environment()
-        environment['LOCAL_AGENT_STATION_API_KEY'] = 'local-station'
+        environment['LOCAL_AGENT_STATION_API_KEY'] = effective_api_key()
         locations = adapter.get_config_locations().data or {}
         home_variable = adapter.manifest.get('home_environment')
         if home_variable and locations.get('user'):

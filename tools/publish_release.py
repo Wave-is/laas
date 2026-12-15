@@ -18,19 +18,25 @@ def release_assets(release_dir):
     build = json.loads((release_dir / 'BUILD.json').read_text(encoding='utf-8'))
     testing = json.loads((release_dir / 'TESTING.json').read_text(encoding='utf-8-sig'))
     installer = f'LocalAgentAIStation-{VERSION}-Setup-x64.exe'
+    compact = f'LocalAgentAIStation-{VERSION}-Update-x64.exe'
     source = f'LocalAgentAIStation-{VERSION}-source.zip'
     if build['version'] != VERSION or any(
         testing.get(key) != build[key] for key in ('version', 'source_commit', 'installer_sha256')
     ):
         raise RuntimeError('TESTING.json must describe this exact version, commit and installer.')
-    for name, key in ((installer, 'installer_sha256'), (source, 'source_archive_sha256')):
+    checks = [(installer, 'installer_sha256'), (source, 'source_archive_sha256')]
+    extra_assets = []
+    if build.get('update_installer_sha256'):
+        checks.append((compact, 'update_installer_sha256'))
+        extra_assets.append(compact)
+    for name, key in checks:
         if sha(release_dir / name) != build[key]:
             raise RuntimeError(f'Release asset checksum mismatch: {name}')
     checksums = (release_dir / 'SHA256SUMS.txt').read_text(encoding='ascii')
-    for name in (installer, source, 'BUILD.json'):
+    for name in (installer, source, 'BUILD.json', *extra_assets):
         if f'{sha(release_dir / name)}  {name}' not in checksums.splitlines():
             raise RuntimeError(f'Missing or invalid published checksum: {name}')
-    return [installer, source, 'BUILD.json', 'TESTING.json', 'SHA256SUMS.txt']
+    return [installer, *extra_assets, source, 'BUILD.json', 'TESTING.json', 'SHA256SUMS.txt']
 
 def main():
     release_dir = Path(ROOT) / 'dist' / 'release'
@@ -60,17 +66,20 @@ def main():
         'name': f'Local Agent AI Station {VERSION}',
         'body': (
             '### English\n'
-            '- Added immediate display power-off (**Turn off display**) to the system tray menu and quick actions menu via non-blocking Win32 `PostMessageW` (`SC_MONITORPOWER`) with a short anti-wake delay; works even while Station is busy.\n'
-            '- Fixed UI/command freezes and unresponsiveness on weak or heavily loaded PCs: offloaded tray icon rendering and Win32 `Shell_NotifyIconW` calls to a coalescing background worker with font & render caching, throttled OTA download progress events and eliminated cross-thread Tkinter calls, prevented hidden modal error dialogs when minimized to tray, moved blocking subprocess/HTTP/process-scan calls off the UI thread, filtered OS process scanning to desktop frontend names, cached `services.yaml` and made HTTP probes lock-free, and added UI stall diagnostics.\n'
-            '- Includes the full autonomous engine bundle (`llama.cpp`, `llama-swap`, `seppia`, CUDA runtime DLLs).\n\n'
+            '- **Bugfixes & Engine Parity**: Fixed `SchedulesPage` idle auto-unload and GPU profile method reference, added full `seppia` support in `ModelServerWatchdog` (`starting` state recovery), fixed `ClusterDiscovery` telemetry port & in-process GPU query, fixed `ClusterManager` `llama_server` polling and removed hardcoded model/GPU strings, switched `TelemetryServer` to in-process `hardware.query_all_gpus()`, and added `seppia` updates in Maintenance.\n'
+            '- **Power, Hotkeys & Remote Control**: Added **Keep PC awake** mode (`auto`/`always`/`off`), **Wake-on-LAN** for sleeping cluster nodes, Windows global hotkeys (`Ctrl+Alt+Shift+D` display off, `Ctrl+Alt+Shift+U` unload model), and authenticated HTTP `/api/control/*` endpoints (Bearer token via `secret_store`).\n'
+            '- **Compact OTA Updater**: Added `*-Update-x64.exe` (~80–120 MB core-only OTA package) alongside the full autonomous `*-Setup-x64.exe` bundle (`llama.cpp`, `llama-swap`, `seppia`, CUDA runtime DLLs). Existing installations automatically download the compact updater while fresh installs receive the full autonomous bundle.\n'
+            '- **Workflow, UI & New Agents**: Added **Thin Client Mode**, **Presets** quick selector on Dashboard & Tray, live inference telemetry (`tok/s` / `in_flight`), optional LAN `--api-key` auth, **Smart VRAM Advisor** (`Auto-fit params`), **First-Run Setup Wizard**, and optional adapters for **Claude Code**, **OpenAI Codex CLI**, and **OpenCode**.\n\n'
             '### Русский\n'
-            '- В меню трея и «Меню действий» добавлен пункт **«Погасить экран»** — принудительное выключение дисплея без ожидания таймера через неблокирующий Win32 `PostMessageW` (`SC_MONITORPOWER`) с короткой паузой против мгновенного пробуждения; работает даже во время занятости Station (`busy`).\n'
-            '- Устранены причины зависания интерфейса и команд на слабых и нагруженных ПК: рендеринг трея и Win32-вызовы `Shell_NotifyIconW` вынесены в коалесцирующий фоновый поток с кэшированием шрифтов и рендера, дросселированы события прогресса OTA и убраны кросс-поточные вызовы Tkinter/CTk, исключены скрытые модальные окна ошибок в трее, блокирующие подпроцессы/HTTP/сканы процессов убраны из UI-потока, скан процессов ОС фильтруется только по desktop-агентам, `services.yaml` кэшируется без удержания блокировки на время HTTP-проб, добавлена диагностика подвисаний цикла событий.\n'
-            '- Включает полный автономный комплект движков (`llama.cpp`, `llama-swap`, `seppia`, CUDA runtime DLL).\n\n'
+            '- **Исправления и полный паритет `seppia`**: исправлен авто-выгруз при простое и переключение GPU в расписаниях, добавлена поддержка `seppia` (`starting`) в watchdog и автообновлениях движка, исправлены порт/GPU-телеметрия в `ClusterDiscovery`, опрос `llama_server` в `ClusterManager` (убраны хардкодные названия), сбор GPU-метрик переведён на in-process NVML/DXGI.\n'
+            '- **Питание, хоткеи и удалённое управление**: добавлен режим **«Не давать ПК уснуть»** (`Авто` / `Всегда` / `Выкл`), **Wake-on-LAN** для спящих узлов кластера, глобальные горячие клавиши (`Ctrl+Alt+Shift+D` — погасить экран, `Ctrl+Alt+Shift+U` — выгрузить модель) и защищённое Bearer-токеном API `/api/control/*`.\n'
+            '- **Компактное OTA-обновление**: рядом с полным автономным установщиком `*-Setup-x64.exe` (включающим `llama.cpp`, `llama-swap`, `seppia` и CUDA DLL) теперь собирается компактный пакет `*-Update-x64.exe` (~80–120 МБ без движков) для быстрых обновлений установленной Station.\n'
+            '- **Удобство, ИИ-помощники и новые агенты**: добавлены **Режим лёгкого клиента**, выбор **Сценариев** на Dashboard и в трее, живая телеметрия (`tok/s` и `in_flight`), опциональный LAN `--api-key`, **Умный советник VRAM** («Подобрать оптимально»), **Мастер первичной настройки** и адаптеры для **Claude Code**, **OpenAI Codex CLI** и **OpenCode**.\n\n'
             '### Українська\n'
-            '- До меню трею та «Меню дій» додано пункт **«Вимкнути екран»** — примусове вимкнення дисплея без очікування таймера через неблокувальний Win32 `PostMessageW` (`SC_MONITORPOWER`) з короткою паузою проти миттєвого пробудження; працює навіть під час зайнятості Station.\n'
-            '- Усунено причини зависання інтерфейсу та команд на слабких і навантажених ПК: рендеринг трею та Win32-виклики `Shell_NotifyIconW` винесено у фоновий потік із кешуванням шрифтів і рендера, дросельовано події прогресу OTA та прибрано крос-потокові виклики Tkinter/CTk, виключено приховані модальні вікна помилок у треї, блокувальні підпроцеси/HTTP/скани процесів прибрано з UI-потоку, скан процесів ОС фільтрується лише за desktop-агентами, `services.yaml` кешується без утримання блокування під час HTTP-проб, додано діагностику затримок циклу подій.\n'
-            '- Містить повний автономний комплект рушіїв (`llama.cpp`, `llama-swap`, `seppia`, CUDA runtime DLL).'
+            '- **Виправлення та паритет `seppia`**: виправлено автовивантаження при простої та перемикання GPU в розкладах, додано підтримку `seppia` (`starting`) у watchdog і оновленнях рушія, виправлено порт/GPU-телеметрію в `ClusterDiscovery`, опитування `llama_server` у `ClusterManager`, збір GPU-метрик переведено на in-process NVML/DXGI.\n'
+            '- **Живлення, гарячі клавіші та віддалене керування**: додано режим **«Не давати ПК заснути»** (`Авто` / `Завжди` / `Вимк`), **Wake-on-LAN** для сплячих вузлів кластера, глобальні гарячі клавіші (`Ctrl+Alt+Shift+D` — вимкнути екран, `Ctrl+Alt+Shift+U` — вивантажити модель) та захищене Bearer-токеном API `/api/control/*`.\n'
+            '- **Компактне OTA-оновлення**: поруч із повним автономним інсталятором `*-Setup-x64.exe` (містить `llama.cpp`, `llama-swap`, `seppia` і CUDA DLL) тепер збирається компактний пакет `*-Update-x64.exe` (~80–120 МБ без рушіїв) для швидких оновлень.\n'
+            '- **Зручність, розумний підбір і нові агенти**: додано **Режим легкого клієнта**, швидкі **Сценарії** на Dashboard та у треї, живу телеметрію (`tok/s` і `in_flight`), опціональний LAN `--api-key`, **Розумний радник VRAM** («Підібрати оптимально»), **Майстер початкового налаштування** й адаптери для **Claude Code**, **OpenAI Codex CLI** та **OpenCode**.'
         ),
         'draft': False,
         'prerelease': False,

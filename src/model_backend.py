@@ -6,7 +6,7 @@ import subprocess
 from .storage import atomic_write, read_document
 from .paths import data_dir
 from .compatibility import compatibility_evaluator
-from .model_server import resolve_model_file
+from .model_server import api_key, resolve_model_file
 from .gguf import read_gguf_cached
 from .i18n import tr
 
@@ -21,6 +21,7 @@ def launch_signature(model, hardware_profile, executable, topology):
         'seppia_embed_host', 'seppia_drafter', 'seppia_drafter_path', 'seppia_vision_mode',
         'seppia_temperature', 'seppia_top_p', 'seppia_qcache_dir', 'seppia_indexer_budget')
     values = {key: getattr(model, key, None) for key in fields}
+    values['api_key'] = api_key()
     values['hardware'] = hardware_profile.to_dict() if hardware_profile else None
     values['devices'] = [(d.uuid, d.driver_mode) for d in topology.devices]
     for key, value in [('weights', resolve_model_file(model.weights_path)), ('projector', resolve_model_file(model.mmproj_path)), ('server', executable)]:
@@ -79,6 +80,9 @@ def build_model_entry(model, devices, executable):
         args += ['--spec-type', 'draft-mtp', '--spec-draft-n-max', str(model.mtp_depth)]
     if model.kv_type:
         args += ['-ctk', model.kv_type, '-ctv', model.kv_type]
+    key = api_key()
+    if key:
+        args += ['--api-key', key]
     info = read_gguf_cached(weights)
     if info and info.architecture and model.context and (not info.context_length or model.context > info.context_length):
         args += ['--override-kv', f'{info.architecture}.context_length=int:{model.context}']

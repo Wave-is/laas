@@ -135,5 +135,21 @@
   "Профили Station 3 уже существуют. Чтобы сохранить их, импортируйте данные в новую папку.": "Station 3 profiles already exist. To keep them, import into a new data folder.",
   "Текущие настройки Station 3 и выбранные пути к программам сохранены.": "Existing Station 3 preferences and selected program paths are kept.",
   "Исходный файл изменился после просмотра: {path}": "Source file changed after review: {path}",
-  "Пути переноса выходят за пределы папки назначения": "Migration paths go outside the destination folder"
+  "Пути переноса выходят за пределы папки назначения": "Migration paths go outside the destination folder",
+  "Claude Code найден": "Claude Code found",
+  "Claude Code найден, но не отвечает на проверку версии: {error}": "Claude Code found, but does not respond to version check: {error}",
+  "Claude Code не установлен (необязательный агент). Чтобы использовать его, установите Claude Code и нажмите «Найти агенты заново».": "Claude Code is not installed (optional agent). To use it, install Claude Code and click \"Rescan agents\".",
+  "Claude Code не установлен. Установите его и нажмите «Найти агенты заново».": "Claude Code is not installed. Install it and click \"Rescan agents\".",
+  "Claude Code — терминал": "Claude Code — terminal",
+  "Сначала добавьте активный профиль модели в Station.": "Add an active model profile in Station first.",
+  "Codex CLI — терминал": "Codex CLI — terminal",
+  "OpenAI Codex CLI найден": "OpenAI Codex CLI found",
+  "OpenAI Codex CLI найден, но не отвечает на проверку версии: {error}": "OpenAI Codex CLI found, but does not respond to version check: {error}",
+  "OpenAI Codex CLI не установлен (необязательный агент). Чтобы использовать его, установите Codex CLI и нажмите «Найти агенты заново».": "OpenAI Codex CLI is not installed (optional agent). To use it, install Codex CLI and click \"Rescan agents\".",
+  "OpenAI Codex CLI не установлен. Установите его и нажмите «Найти агенты заново».": "OpenAI Codex CLI is not installed. Install it and click \"Rescan agents\".",
+  "OpenCode найден": "OpenCode found",
+  "OpenCode найден, но не отвечает на проверку версии: {error}": "OpenCode found, but does not respond to version check: {error}",
+  "OpenCode не установлен (необязательный агент). Чтобы использовать его, установите OpenCode и нажмите «Найти агенты заново».": "OpenCode is not installed (optional agent). To use it, install OpenCode and click \"Rescan agents\".",
+  "OpenCode не установлен. Установите его и нажмите «Найти агенты заново».": "OpenCode is not installed. Install it and click \"Rescan agents\".",
+  "OpenCode — терминал": "OpenCode — terminal"
 }

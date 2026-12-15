@@ -93,27 +93,29 @@ class ClusterDiscovery:
     def _build_local_payload(self) -> dict:
         """Construct the broadcast announcement for this Station instance."""
         from .config import config
-        from .hardware_topology import topology_engine
+        from .hardware import hardware
         from . import model_server
 
         hostname = socket.gethostname()
-        lan_ip = self.local_ips.copy().pop() if self.local_ips else '127.0.0.1'
-        
-        # Read GPU info if available
+        lan_ip = sorted(self.local_ips)[0] if self.local_ips else '127.0.0.1'
+
+        # Read GPU info via cached in-process NVML/DXGI
         gpus = []
         try:
-            top = topology_engine.current or topology_engine.discover_live()
-            for d in top.devices:
+            for row in hardware.query_all_gpus():
+                name = str(row.get('name') or 'GPU').replace('NVIDIA ', '').replace('GeForce ', '')
+                vram_mib = row.get('vram_total_mib') or 0
                 gpus.append({
-                    "name": d.name.replace('NVIDIA ', '').replace('GeForce ', ''),
-                    "vram_gb": round((d.vram_total_mib or 0) / 1024, 1),
-                    "vendor": d.vendor
+                    "name": name,
+                    "vram_gb": round(vram_mib / 1024.0, 1) if vram_mib else 0.0,
+                    "vendor": row.get('vendor') or 'NVIDIA',
                 })
         except Exception:
             pass
 
-        # Check telemetry port
-        tel_url = f"http://{lan_ip}:47050/metrics"
+        # Check telemetry port (9273 by default)
+        tel_port = int(config.get("telemetry_port", 9273))
+        tel_url = f"http://{lan_ip}:{tel_port}/metrics"
 
         # Check local model server
         srv_port = model_server.port()
@@ -198,7 +200,9 @@ class ClusterDiscovery:
                 if "url" in msg and ("127.0.0.1" in msg["url"] or "localhost" in msg["url"]):
                     msg["url"] = f"http://{peer_ip}:{msg.get('port', 9292)}"
                 if "telemetry_url" in msg and ("127.0.0.1" in msg["telemetry_url"] or "localhost" in msg["telemetry_url"]):
-                    msg["telemetry_url"] = f"http://{peer_ip}:47050/metrics"
+                    from .config import config
+                    tel_port = int(config.get("telemetry_port", 9273))
+                    msg["telemetry_url"] = f"http://{peer_ip}:{tel_port}/metrics"
 
                 with self._lock:
                     self.discovered_nodes[key] = msg

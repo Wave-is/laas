@@ -22,8 +22,15 @@ try {
                 throw "Engine part missing: $source"
             }
             New-Item -ItemType Directory -Force (Join-Path $engineOut $part) | Out-Null
-            Get-ChildItem $source -File | Where-Object { $_.Extension -in '.exe', '.dll' -or $_.Name -like 'LICENSE*' -or $_.Name -eq 'README.md' -or $_.Name -eq 'seppia-version.json' } |
-                Copy-Item -Destination (Join-Path $engineOut $part)
+            if ($part -eq 'llama.cpp') {
+                Get-ChildItem $source -File | Where-Object {
+                    $_.Name -in @('llama-server.exe', 'llama-cli.exe', 'llama-bench.exe', 'README.md') -or
+                    $_.Extension -eq '.dll' -or $_.Name -like 'LICENSE*'
+                } | Copy-Item -Destination (Join-Path $engineOut $part)
+            } else {
+                Get-ChildItem $source -File | Where-Object { $_.Extension -in '.exe', '.dll' -or $_.Name -like 'LICENSE*' -or $_.Name -eq 'README.md' -or $_.Name -eq 'seppia-version.json' } |
+                    Copy-Item -Destination (Join-Path $engineOut $part)
+            }
         }
     } else { Write-Warning 'No -EngineDir: the installer will not include llama.cpp/llama-swap/seppia.' }
     & $Python tools/prepare_release.py
@@ -41,6 +48,8 @@ try {
     $numeric = & $Python -c "from src.version import WINDOWS_VERSION; print(*WINDOWS_VERSION, sep='.')"
     & $ISCC "/DAppVersion=$version" "/DWindowsVersion=$numeric" installer/Station.iss
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
+    & $ISCC "/DAppVersion=$version" "/DWindowsVersion=$numeric" "/DCoreOnly=1" installer/Station.iss
+    if ($LASTEXITCODE -ne 0) { throw 'Compact OTA update compilation failed.' }
     & $Python tools/prepare_release.py --finalize
     if ($LASTEXITCODE -ne 0) { throw 'Release verification failed.' }
 } finally { Pop-Location }

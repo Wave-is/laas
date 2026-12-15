@@ -23,8 +23,13 @@ from .version import VERSION
 
 LLAMA = 'llama.cpp'
 SWAP = 'llama-swap'
-REPOS = {LLAMA: 'ggml-org/llama.cpp', SWAP: 'mostlygeek/llama-swap'}
-RELEASES_PAGE = {LLAMA: 'https://github.com/ggml-org/llama.cpp/releases', SWAP: 'https://github.com/mostlygeek/llama-swap/releases'}
+SEPPIA = 'seppia'
+REPOS = {LLAMA: 'ggml-org/llama.cpp', SWAP: 'mostlygeek/llama-swap', SEPPIA: 'empatraai/seppia'}
+RELEASES_PAGE = {
+    LLAMA: 'https://github.com/ggml-org/llama.cpp/releases',
+    SWAP: 'https://github.com/mostlygeek/llama-swap/releases',
+    SEPPIA: 'https://github.com/empatraai/seppia/releases',
+}
 KEEP_VERSIONS = 3
 ACTIVE_MANIFEST = 'laas-engine.json'
 CUDA_DLL = re.compile(r'^(cublas|cublasLt|cudart)64_\d+\.dll$', re.I)
@@ -36,7 +41,7 @@ def engines_dir() -> Path:
 
 
 def exe_name(component):
-    base = 'llama-server' if component == LLAMA else 'llama-swap'
+    base = 'llama-server' if component == LLAMA else 'seppia' if component == SEPPIA else 'llama-swap'
     return base + ('.exe' if os.name == 'nt' else '')
 
 
@@ -62,17 +67,52 @@ def parse_swap_version(text):
     return {'build': int(match.group(1)), 'commit': match.group(2), 'label': 'v' + match.group(1)}
 
 
+def parse_seppia_version(text):
+    """Parse tag/version from seppia-version.json or ``seppia --version`` output."""
+    raw = (text or '').strip()
+    if not raw:
+        return None
+    if raw.startswith('{'):
+        try:
+            data = json.loads(raw)
+            tag = (data.get('tag') or data.get('label') or '').strip()
+            if tag:
+                return {'tag': tag, 'label': tag}
+        except ValueError:
+            pass
+    match = re.search(r'(?:seppia\s+)?(v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)', raw, re.I)
+    if match:
+        tag = match.group(1)
+        if not tag.startswith('v'):
+            tag = 'v' + tag
+        return {'tag': tag, 'label': tag}
+    return None
+
+
 def run_version(exe, component, timeout=20):
-    """Output of ``llama-server --version`` / ``llama-swap -version`` (never starts a server)."""
+    """Output of ``llama-server --version`` / ``llama-swap -version`` / ``seppia --version`` (never starts a server)."""
     from .hardware import hidden_options
-    args = [str(exe), '--version' if component == LLAMA else '-version']
+    if component == SEPPIA:
+        manifest = Path(exe).parent / 'seppia-version.json'
+        if manifest.is_file():
+            try:
+                return manifest.read_text(encoding='utf-8')
+            except OSError:
+                pass
+        args = [str(exe), '--version']
+    else:
+        args = [str(exe), '--version' if component == LLAMA else '-version']
     done = subprocess.run(args, capture_output=True, text=True, timeout=timeout, encoding='utf-8', errors='replace',
                           stdin=subprocess.DEVNULL, cwd=str(Path(exe).parent), **hidden_options())
     return (done.stdout or '') + '\n' + (done.stderr or '')
 
 
 def parse_version(component, text):
-    return parse_llama_version(text) if component == LLAMA else parse_swap_version(text)
+    if component == LLAMA:
+        return parse_llama_version(text)
+    if component == SEPPIA:
+        return parse_seppia_version(text)
+    return parse_swap_version(text)
 
 
 def cuda_major(dll_name):
@@ -93,13 +133,19 @@ def engine_source(runtime, bundled, engines=None):
 
 
 def installed(runner=run_version):
-    """Current versions of both components and where the engine comes from."""
+    """Current versions of engine components and where the engine comes from."""
     from . import model_server
+    from .engines.seppia import find_seppia_executable
     result = {'runtime_dir': model_server.runtime_dir(), 'bundled': model_server.bundled_runtime_dir()}
     result['source'] = engine_source(result['runtime_dir'], result['bundled'])
     name, found = model_server.cuda_runtime_status()
     result['cuda_dll'], result['cuda_path'], result['cuda_major'] = name, found, cuda_major(name)
-    for component, exe in ((LLAMA, model_server.llama_server_executable()), (SWAP, model_server.swap_executable())):
+    items = (
+        (LLAMA, model_server.llama_server_executable()),
+        (SWAP, model_server.swap_executable()),
+        (SEPPIA, find_seppia_executable()),
+    )
+    for component, exe in items:
         row = {'path': exe, 'version': None, 'error': None}
         if exe:
             try:
@@ -168,19 +214,45 @@ def pick_swap(rows):
     return None
 
 
+def pick_seppia(rows):
+    for release in rows:
+        if release.get('draft'):
+            continue
+        tag = (release.get('tag_name') or '').strip()
+        if not tag:
+            continue
+        for asset in release.get('assets', []):
+            name = (asset.get('name') or '').lower()
+            if 'windows' in name and 'x64' in name and name.endswith('.zip'):
+                return {'component': SEPPIA, 'tag': tag, 'label': tag,
+                        'asset': _asset(asset), 'cudart': None,
+                        'page': release.get('html_url') or RELEASES_PAGE[SEPPIA]}
+    return None
+
+
 def check_updates(current, fetch=fetch_json):
     """``current`` is the result of :func:`installed`. Returns per-component latest release and flags."""
     result = {}
-    for component in (LLAMA, SWAP):
+    for component in (LLAMA, SWAP, SEPPIA):
         row = {'latest': None, 'update': False, 'error': None}
         try:
             rows = releases(component, fetch)
-            row['latest'] = pick_llama(rows, current.get('cuda_major')) if component == LLAMA else pick_swap(rows)
+            if component == LLAMA:
+                row['latest'] = pick_llama(rows, current.get('cuda_major'))
+            elif component == SWAP:
+                row['latest'] = pick_swap(rows)
+            else:
+                row['latest'] = pick_seppia(rows)
             if not row['latest']:
                 row['error'] = tr('подходящая сборка для Windows не найдена')
             else:
                 version = (current.get(component) or {}).get('version')
-                row['update'] = not version or row['latest']['build'] > version['build']
+                if component == SEPPIA:
+                    cur_tag = (version or {}).get('tag') or (version or {}).get('label')
+                    latest_tag = row['latest'].get('tag') or row['latest'].get('label')
+                    row['update'] = not cur_tag or latest_tag != cur_tag
+                else:
+                    row['update'] = not version or row['latest']['build'] > version['build']
         except Exception as exc:
             row['error'] = describe_http_error(exc)
         result[component] = row
@@ -301,6 +373,11 @@ def install_component(component, label, archives, runner=run_version, root=None)
         exe = find_exe(staging, component)
         if not exe:
             raise ValueError(tr('В архиве нет {name}', name=exe_name(component)))
+        if component == SEPPIA and not (exe.parent / 'seppia-version.json').is_file():
+            (exe.parent / 'seppia-version.json').write_text(
+                json.dumps({'repo': REPOS[SEPPIA], 'tag': label, 'label': label}, indent=2) + '\n',
+                encoding='utf-8',
+            )
         output = runner(exe, component)
         if not parse_version(component, output):
             raise ValueError(tr('{name} не запускается или не сообщает версию: {output}', name=exe_name(component), output=output.strip()[:300]))
@@ -382,7 +459,7 @@ def install_updates(current, updates, components, *, opener=urllib.request.urlop
     root = Path(root or engines_dir())
     downloads = root / 'downloads'
     parts = {}
-    for component in (LLAMA, SWAP):
+    for component in (LLAMA, SWAP, SEPPIA):
         latest = (updates.get(component) or {}).get('latest')
         if component in components and latest:
             archives = []
@@ -401,6 +478,8 @@ def install_updates(current, updates, components, *, opener=urllib.request.urlop
         else:
             exe = (current.get(component) or {}).get('path')
             if not exe:
+                if component == SEPPIA:
+                    continue
                 raise ValueError(tr('{name} не установлен — установите оба компонента движка', name=component))
             version = (current.get(component) or {}).get('version') or {}
             parts[component] = {'folder': Path(exe).parent, 'label': version.get('label')}
@@ -469,7 +548,7 @@ def cleanup_candidates(current_runtime, keep=KEEP_VERSIONS, root=None):
             protected.add(os.path.normcase(str(Path(part.get('source', '')))))
     result = []
     groups = {'active': [p for p in root.glob('active-*') if p.is_dir()]}
-    for component in (LLAMA, SWAP):
+    for component in (LLAMA, SWAP, SEPPIA):
         groups[component] = [p for p in root.glob(component + '-*') if p.is_dir()]
     for kind, folders in groups.items():
         ordered = sorted(folders, key=_folder_order, reverse=True)

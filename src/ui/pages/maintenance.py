@@ -19,7 +19,7 @@ class MaintenancePage:
         page = self.page('maintenance')
 
         # ── Engine updates ──
-        card = self.card(page, tr('Движок (llama.cpp и llama-swap)'),
+        card = self.card(page, tr('Движок (llama.cpp, llama-swap и seppia)'),
             tr('Обновление серверных программ, которые запускают модели. Station не скачивает и не устанавливает ничего без нажатия кнопки. Работающий сервер моделей не затрагивается.'))
         self.engine_status = ctk.CTkLabel(card, text=tr('Нажмите «Проверить обновления», чтобы узнать текущие и доступные версии.'),
             anchor='w', justify='left', text_color=MUTED, wraplength=900)
@@ -34,6 +34,7 @@ class MaintenancePage:
         row = self.row(card)
         self.button(row, tr('Страница llama.cpp ↗'), lambda: webbrowser.open(engine_updates.RELEASES_PAGE[engine_updates.LLAMA]), width=180)
         self.button(row, tr('Страница llama-swap ↗'), lambda: webbrowser.open(engine_updates.RELEASES_PAGE[engine_updates.SWAP]), width=180)
+        self.button(row, tr('Страница seppia ↗'), lambda: webbrowser.open(engine_updates.RELEASES_PAGE[engine_updates.SEPPIA]), width=180)
         self._engine_updates = None
 
         # ── Station updates ──
@@ -88,13 +89,15 @@ class MaintenancePage:
         def done(result):
             current, updates = result
             lines = []
-            for component, info in current.items():
-                lines.append(f'{component}: {info.get("label") or tr("не установлен")} ({info.get("executable") or "—"})')
+            for component in (engine_updates.LLAMA, engine_updates.SWAP, engine_updates.SEPPIA):
+                info = current.get(component) or {}
+                ver = (info.get('version') or {}).get('label') or (tr('версия не распознана') if info.get('path') else tr('не установлен'))
+                lines.append(f'{component}: {ver} ({info.get("path") or "—"})')
             self.engine_detail.configure(text='\n'.join(lines))
-            available = {c: u for c, u in updates.items() if u.get('available')}
+            available = {c: u for c, u in updates.items() if u.get('update') and u.get('latest')}
             self._engine_updates = updates
             if available:
-                names = ', '.join(f'{c} {u["available"]["label"]}' for c, u in available.items())
+                names = ', '.join(f'{c} {u["latest"]["label"]}' for c, u in available.items())
                 self.engine_status.configure(text=tr('Доступны обновления: {names}. Нажмите «Установить обновления».', names=names),
                     text_color=ACCENT)
             else:
@@ -106,13 +109,14 @@ class MaintenancePage:
         if not updates:
             self.status_label.configure(text=tr('Сначала нажмите «Проверить обновления».'), text_color=WARNING)
             return
-        available = {c: u for c, u in updates.items() if u.get('available')}
+        available = {c: u for c, u in updates.items() if u.get('update') and u.get('latest')}
         if not available:
             self.status_label.configure(text=tr('Обновлений нет.'), text_color=MUTED)
             return
         current = engine_updates.installed()
         def action():
-            return engine_updates.install_updates(current, updates, list(available))
+            active = engine_updates.install_updates(current, updates, list(available))
+            return {'Success': True, 'Message': tr('Движок обновлён ({path}). Перезапустите сервер моделей.', path=active)}
         def done(result):
             self._engine_updates = None
             self.engine_status.configure(text=result.get('Message', tr('Готово')),

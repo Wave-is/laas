@@ -110,10 +110,12 @@ class HermesAdapter(AgentRuntimeAdapter):
             if '--provider' not in self.help_text:
                 return unsupported(tr('Эта версия Hermes Agent не поддерживает выбор провайдера при запуске (--provider). Обновите Hermes Agent.'))
             args += ['--provider', 'custom']
-        env = dict(self.process_environment(), LOCAL_AGENT_STATION_API_KEY='local-station',
+        from ...model_server import effective_api_key
+        key = effective_api_key()
+        env = dict(self.process_environment(), LOCAL_AGENT_STATION_API_KEY=key,
             HERMES_HOME=str(Path(self.get_config_locations().data['user']).parent))
         if model:
-            env.update(OPENAI_BASE_URL=model.endpoint, OPENAI_API_KEY='local-station')
+            env.update(OPENAI_BASE_URL=model.endpoint, OPENAI_API_KEY=key)
         try:
             return Result(Support.SUPPORTED, data=supervisor.start('agent:' + self.id, args, cwd=workspace, env=env, visible=True))
         except Exception as exc:
@@ -130,8 +132,10 @@ class HermesAdapter(AgentRuntimeAdapter):
             'base_url': model.endpoint}, 'agent': {'max_iterations': 1}})
         args = self.command + ['--safe-mode', '--toolsets', 'context_engine', '--provider', 'custom', '--model', model.backend_model_id,
             '--reasoning', 'none', '--oneshot', 'Reply exactly STATION_OK. Do not use any tools.']
+        from ...model_server import effective_api_key
+        key = effective_api_key()
         env = dict(self.process_environment(), HERMES_HOME=str(home), HERMES_MAX_ITERATIONS='1',
-            OPENAI_BASE_URL=model.endpoint, OPENAI_API_KEY='local-station', LOCAL_AGENT_STATION_API_KEY='local-station')
+            OPENAI_BASE_URL=model.endpoint, OPENAI_API_KEY=key, LOCAL_AGENT_STATION_API_KEY=key)
         if configuration_path:
             document = read_document(Path(configuration_path), {})
             provider_id = 'local-agent-station-' + model.id

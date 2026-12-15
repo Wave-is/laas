@@ -200,8 +200,9 @@ class ModelDialog:
         self.context_combo = combo(row, CONTEXT_CHOICES, ctx_initial, width=150,
                                    command=lambda value: self._update_estimate(), state='normal')
         self.context_combo.bind('<KeyRelease>', lambda event: self._update_estimate())
+        button(row, tr('✨ Подобрать оптимально'), self._apply_recommended_params, width=190)
         self.trained_label = ctk.CTkLabel(row, text='', text_color=MUTED)
-        self.trained_label.pack(side='left')
+        self.trained_label.pack(side='left', padx=(8, 0))
 
         # ---- llama.cpp specific options ----
         self.llama_frame = ctk.CTkFrame(body, fg_color='transparent')
@@ -325,6 +326,38 @@ class ModelDialog:
         else:
             self.seppia_frame.pack_forget()
             self.llama_frame.pack(fill='x', after=self.context_combo.master)
+        self._update_estimate()
+
+    def _apply_recommended_params(self):
+        from ...compatibility import recommend_model_params
+        from ...gpu_modes import gpu_mode_manager
+        weights = self.weights_entry.get().strip()
+        if not weights and not self.weights_bytes:
+            self.error_label.configure(text=tr('Сначала выберите файл модели .gguf, чтобы подобрать оптимальные параметры.'), text_color=WARNING)
+            return
+        self.error_label.configure(text='')
+        engine = self._selected_engine()
+        rec = recommend_model_params(
+            weights,
+            self.app.topology,
+            engine=engine,
+            mmproj_path=self.mmproj_entry.get().strip() or None,
+            gpu_profile=gpu_mode_manager.get_active_gpu_profile(),
+            info=self.info,
+            weights_bytes=self.weights_bytes,
+        )
+        if engine == 'seppia':
+            self.context_combo.set('auto' if rec.get('seppia_ctx_auto') else str(rec['context']))
+            self.seppia_vram_combo.set(rec.get('seppia_vram_budget', 'auto'))
+            self.seppia_kv_combo.set(rec.get('seppia_kv_quant', 'seal2'))
+            self.seppia_embed_host_var.set(bool(rec.get('seppia_embed_host', True)))
+            self._refresh_seppia_checks()
+        else:
+            self.context_combo.set(str(rec['context']))
+            if rec['kv_type'] in gguf.KV_TYPES:
+                self.kv_button.set(rec['kv_type'])
+        hint_parts = [rec.get('summary', '')] + list(rec.get('warnings') or [])
+        self.trained_label.configure(text=' · '.join(p for p in hint_parts if p))
         self._update_estimate()
 
     def _apply_seppia_preset(self, preset_key):

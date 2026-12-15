@@ -116,10 +116,12 @@ class QwenCodeAdapter(AgentRuntimeAdapter):
                     'timeout': 240000, 'maxRetries': 0,
                     'modalities': {'image': rm.vision}},
                 'capabilities': {'vision': rm.vision, 'agent': rm.tool_calling}})
+        from ...model_server import effective_api_key
+        key = effective_api_key()
         path = self.get_config_locations().data['user']
         updates = [(['modelProviders', MANAGED_ID], entries),
             (['providerProtocol', MANAGED_ID], 'openai'),
-            (['env', 'LOCAL_AGENT_STATION_API_KEY'], 'local-station')]
+            (['env', 'LOCAL_AGENT_STATION_API_KEY'], key)]
         if has_seppia:
             updates.append((['env', 'QWEN_STREAM_IDLE_TIMEOUT_MS'], '0'))
         preview = preview_merge(path, updates)
@@ -128,11 +130,12 @@ class QwenCodeAdapter(AgentRuntimeAdapter):
     def configure_model_binding(self, model):
         if not self.schema_confirmed:
             return unsupported(tr('Формат настроек этой версии Qwen Code не распознан — автоматическая настройка модели отключена.'))
+        from ...model_server import effective_api_key
         endpoint = getattr(model, 'effective_endpoint', model.endpoint)
         updates = [
             (['model', 'name'], model.backend_model_id), (['model', 'baseUrl'], endpoint),
             (['security', 'auth', 'selectedType'], 'openai'),
-            (['env', 'LOCAL_AGENT_STATION_API_KEY'], 'local-station')]
+            (['env', 'LOCAL_AGENT_STATION_API_KEY'], effective_api_key())]
         if model.provider_type == 'seppia':
             updates.append((['env', 'QWEN_STREAM_IDLE_TIMEOUT_MS'], '0'))
         return Result(Support.SUPPORTED, data=preview_merge(self.get_config_locations().data['user'], updates))
@@ -176,8 +179,10 @@ class QwenCodeAdapter(AgentRuntimeAdapter):
                 return unsupported(tr('Эта версия Qwen Code не поддерживает выбор модели при запуске (--model, --openai-base-url, --auth-type). Обновите Qwen Code.'))
             args += ['--model', model.backend_model_id, '--openai-base-url', getattr(model, 'effective_endpoint', model.endpoint), '--auth-type', 'openai']
         try:
-            environment = dict(self.process_environment(), LOCAL_AGENT_STATION_API_KEY='local-station',
-                OPENAI_API_KEY='local-station', QWEN_HOME=str(Path(self.get_config_locations().data['user']).parent))
+            from ...model_server import effective_api_key
+            key = effective_api_key()
+            environment = dict(self.process_environment(), LOCAL_AGENT_STATION_API_KEY=key,
+                OPENAI_API_KEY=key, QWEN_HOME=str(Path(self.get_config_locations().data['user']).parent))
             if model and model.provider_type == 'seppia':
                 environment['QWEN_STREAM_IDLE_TIMEOUT_MS'] = '0'
             return Result(Support.SUPPORTED, data=supervisor.start('agent:' + self.id, args, cwd=workspace,
@@ -195,7 +200,9 @@ class QwenCodeAdapter(AgentRuntimeAdapter):
             '--system-prompt', 'You are a connectivity test. Reply STATION_OK.', '--max-tool-calls', '0',
             '--max-session-turns', '1', '--max-wall-time', str(timeout - 5), '--output-format', 'json',
             '--chat-recording=false']
-        env = dict(os.environ, OPENAI_API_KEY='local-station', LOCAL_AGENT_STATION_API_KEY='local-station',
+        from ...model_server import effective_api_key
+        key = effective_api_key()
+        env = dict(os.environ, OPENAI_API_KEY=key, LOCAL_AGENT_STATION_API_KEY=key,
             QWEN_HOME=str(Path(workspace) / '.qwen-smoke'), QWEN_CODE_DISABLE_AUTO_UPDATE='1')
         if configuration_path:
             args = self.command + ['--safe-mode', '--auth-type', 'openai', '--model', model.backend_model_id,

@@ -1,4 +1,4 @@
-"""Restart a Station-owned model server (llama-swap) that died unexpectedly.
+"""Restart a Station-owned model server (llama-swap or seppia) that died unexpectedly.
 
 The watchdog only acts on a server it has seen running as Station-owned. A deliberate stop
 removes the supervisor record (or is announced with expect_stopped()); a crash leaves the
@@ -13,6 +13,7 @@ from pathlib import Path
 from .i18n import tr
 
 KEY = 'service:llama-swap'
+SEPPIA_KEY = 'service:seppia'
 log = logging.getLogger(__name__)
 
 
@@ -63,7 +64,16 @@ class ModelServerWatchdog:
             if self.restarting:
                 return 'restarting'
             online, owned = bool(info and info.get('online')), bool(info and info.get('owned'))
+            starting = bool(info and info.get('starting'))
             stop_requested = self.stop_requested_at is not None and self.clock() - self.stop_requested_at < self.stop_grace
+            if starting and owned:
+                self._clear_outage()
+                if stop_requested:
+                    return 'stopping'
+                self.stop_requested_at = None
+                self.expected = True
+                self.model = self.active_model() or 'none'
+                return 'starting'
             if online and owned:
                 self._clear_outage()
                 if stop_requested:
@@ -216,12 +226,22 @@ def create_watchdog(is_busy=lambda: False, notify=None):
         gpu_mode_manager._lock.release()
         return False
 
+    def stop_active_server():
+        if supervisor.status(SEPPIA_KEY)['running']:
+            return pm.stop_seppia()
+        return pm.stop_llama_swap()
+
+    def active_address():
+        if SEPPIA_KEY in supervisor.records:
+            return pm.seppia_info(online=False)['api_url']
+        return model_server.api_url()
+
     return ModelServerWatchdog(
-        record_exists=lambda: KEY in supervisor.records,
-        process_alive=lambda: supervisor.status(KEY)['running'],
+        record_exists=lambda: KEY in supervisor.records or SEPPIA_KEY in supervisor.records,
+        process_alive=lambda: supervisor.status(KEY)['running'] or supervisor.status(SEPPIA_KEY)['running'],
         load_model=gpu_mode_manager.apply_model_profile_only,
         start_server=gpu_mode_manager.start_backend,
-        stop_server=pm.stop_llama_swap,
-        active_model=local_model, model_name=model_name, address=model_server.api_url,
+        stop_server=stop_active_server,
+        active_model=local_model, model_name=model_name, address=active_address,
         is_busy=busy, enabled=lambda: config.get('watchdog_enabled', True) is not False,
         notify=notify, history_path=data_dir() / 'logs' / 'watchdog.jsonl')

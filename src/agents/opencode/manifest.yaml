@@ -1,0 +1,7 @@
+id: opencode
+name: OpenCode
+class: OpenCodeAdapter
+optional: true
+provider_sync: true
+home_environment: OPENCODE_CONFIG_DIR
+releases_url: https://github.com/anomalyco/opencode/releases

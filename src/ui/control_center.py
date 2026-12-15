@@ -221,6 +221,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         self.no_tray = no_tray
         self.skip_startup = skip_startup
         self.tray_icons = []
+        self._keep_awake_active = False
+        self._hotkeys = None
         self.backend_online = False
         self.backend_info = None
         self.ready_model_ids = set()
@@ -275,6 +277,10 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         update_manager.subscribe(self._on_app_update_event)
         if config.get('app_update_check', True):
             self.after(15000, self._initial_update_check)
+        if config.get('global_hotkeys_enabled', True):
+            self._setup_global_hotkeys(True)
+        if not config.get('first_run_completed') and not config.get('models_dir') and not no_tray and not start_minimized:
+            self.after(1500, self._open_first_run_wizard)
         # Page modules may define _after_build_<name>(self) for work that needs the finished window.
         for name in sorted(n for n in dir(self) if n.startswith('_after_build_')):
             try:
@@ -575,6 +581,14 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         self.dashboard_server_stop = self.button(row, '⏹', lambda: (self._notify_watchdog_stop(), self.worker(gpu_mode_manager.stop_backend, label=tr('Остановка сервера моделей'))), width=44)
         self.dashboard_server_config = self.button(row, '🔧', lambda: self.show_page('services'), width=44)
 
+        preset_row = self.row(card)
+        preset_ids = list(profile_storage.station_presets)
+        self.preset_combo = self.combo(preset_row, preset_ids, config.get('active_station_preset') or (preset_ids[0] if preset_ids else None), 365)
+        self.dashboard_preset_start = self.button(preset_row, '▶',
+            lambda: self.worker(lambda: self.controller.apply_preset(self.preset_combo.get()), label=tr('Применение сценария')),
+            True, width=44)
+        ctk.CTkLabel(preset_row, text=tr('Быстрый сценарий'), text_color=MUTED, font=('Segoe UI', 12)).pack(side='left', padx=(2, 0))
+
         self.combination_label = ctk.CTkLabel(card, text=tr('Выберите модель и нажмите «Загрузить модель».'), anchor='w', justify='left', text_color=MUTED, wraplength=520, height=0)
         self.combination_label.pack(fill='x', padx=18, pady=(2, 8))
 
@@ -759,6 +773,13 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             command=self._refresh_path_hints).pack(anchor='w', padx=20, pady=(4, 0))
         self.lan_label = ctk.CTkLabel(card, text='', anchor='w', justify='left', text_color=MUTED, wraplength=900)
         self.lan_label.pack(fill='x', padx=20, pady=(2, 0))
+        ctk.CTkLabel(card, text=tr('Ключ API сервера моделей (опционально, Bearer token)'), anchor='w', font=('Segoe UI', 12, 'bold')).pack(fill='x', padx=20, pady=(8, 0))
+        key_row = self.row(card)
+        self.api_key_entry = ctk.CTkEntry(key_row, width=360, show='*')
+        self.api_key_entry.insert(0, str(config.get('llama_swap_api_key') or ''))
+        self.api_key_entry.pack(side='left', padx=(0, 8), pady=(4, 4))
+        self.button(key_row, tr('Сгенерировать'), self._generate_api_key, width=130)
+        self.button(key_row, tr('Копировать'), lambda: self._copy_entry_text(self.api_key_entry), width=110)
         self._refresh_path_hints()
         row = self.row(card)
         self.button(row, tr('Сохранить'), self._save_paths, True)
@@ -775,6 +796,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         self.button(row, tr('Снова спрашивать перед переключением'), self._reset_gpu_confirmation, width=280)
         row = self.row(card)
         self.button(row, tr('GPU-профили (YAML)'), lambda: self.edit_document('hardware_profiles.yaml'), width=180)
+        self._build_control_settings_card(page)
         # Page modules add Settings cards by defining _settings_section_<name>(self, page).
         for name in sorted(n for n in dir(self) if n.startswith('_settings_section_')):
             getattr(self, name)(page)
@@ -838,6 +860,11 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                         raise ValueError(tr('Папка не найдена: {path}', path=values[key]))
             lan_changed = (config.get('llama_swap_lan_access') is True) != self.lan_var.get()
             values['llama_swap_lan_access'] = self.lan_var.get()
+            if hasattr(self, 'api_key_entry') and self.api_key_entry.winfo_exists():
+                new_key = self.api_key_entry.get().strip()
+                if new_key != (config.get('llama_swap_api_key') or ''):
+                    lan_changed = True
+                values['llama_swap_api_key'] = new_key
             if values['runtime_dir'] != config.get('runtime_dir'):
                 # A new engine folder replaces explicit executables located elsewhere.
                 # When runtime_dir is cleared, clear explicit executables so bundled engine is used.
@@ -1300,7 +1327,10 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                     except Exception:
                         pass
                     self.events.put(('telemetry', (top, backend, running, service_states, frontend_running, backend_info, sys_metrics), None))
+                thin_mode = bool(config.get('thin_client_mode'))
                 for hook in list(self.poll_hooks):
+                    if thin_mode and getattr(self, 'metrics_sampler', None) is not None and hook == self.metrics_sampler.on_poll:
+                        continue
                     try:
                         hook(top, backend_info, running)
                     except Exception:
@@ -1314,7 +1344,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             except Exception as exc:
                 if self.events.qsize() < 2:
                     self.events.put(('poll_error', str(exc), None))
-            self.stop_event.wait(max(2, config.get('poll_interval_sec', 3)))
+            poll_wait = max(8, config.get('poll_interval_sec', 8)) if config.get('thin_client_mode') else max(2, config.get('poll_interval_sec', 3))
+            self.stop_event.wait(poll_wait)
 
     def restore_window(self, page_name=None):
         """Reliably restore the window from tray or minimized state, bringing it to foreground."""
@@ -1412,6 +1443,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         self._refresh_agent_launch_states()
         self.ready_model_ids = {m.id for m in profile_storage.model_profiles.values() if m.backend_model_id in running}
         self.ready_model_names = [m.name for id, m in profile_storage.model_profiles.items() if id in self.ready_model_ids]
+        self._sync_keep_awake(running)
 
         # Hide auto-start banner if startup completed/cancelled
         if not getattr(self, 'startup_pending', False) and hasattr(self, 'startup_banner') and self.startup_banner.winfo_exists():
@@ -1559,6 +1591,14 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             lines = [f"{engine_name} · {info.get('listen') or info.get('url', model_server.local_url()).removeprefix('http://')}"]
             lines[0] += f' · PID {info["pid"]}' if info.get('pid') else ''
             live_line = self._format_seppia_live_metrics(info)
+            if not live_line:
+                srv = ((getattr(getattr(self, 'metrics_sampler', None), 'latest', None) or {}).get('server') or {})
+                live_parts = []
+                if srv.get('tokens_per_s') is not None:
+                    live_parts.append(f"{srv['tokens_per_s']:.1f} tok/s")
+                if srv.get('in_flight') is not None:
+                    live_parts.append(f"in-flight {int(srv['in_flight'])}")
+                live_line = ' · '.join(live_parts)
             if live_line:
                 lines.append(live_line)
             if info.get('lan_urls'):
@@ -1635,6 +1675,131 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             except Exception:
                 pass
 
+    def _generate_api_key(self):
+        import secrets
+        if not hasattr(self, 'api_key_entry') or not self.api_key_entry.winfo_exists():
+            return
+        token = 'laas-' + secrets.token_urlsafe(24)
+        self.api_key_entry.delete(0, 'end')
+        self.api_key_entry.insert(0, token)
+        self._copy_entry_text(self.api_key_entry)
+
+    def _copy_entry_text(self, entry_widget):
+        value = entry_widget.get().strip() if entry_widget and entry_widget.winfo_exists() else ''
+        if not value:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(value)
+        self.status_label.configure(text=tr('Скопировано в буфер обмена.'), text_color=ACCENT)
+
+    def _build_control_settings_card(self, page):
+        from ..secrets_store import secret_store
+        card = self.card(page, tr('Удалённое управление, хоткеи и лёгкий режим'),
+            tr('Настройки удалённого HTTP API (порт {port}), горячих клавиш Windows, защиты от сна и экономичного режима.',
+               port=config.get('telemetry_port', 9273)))
+        self.remote_control_var = tk.BooleanVar(value=bool(config.get('remote_control_enabled', False)))
+        ctk.CTkCheckBox(card, text=tr('Разрешить удалённое управление станцией по Bearer-токену (/api/control/*)'),
+            variable=self.remote_control_var).pack(anchor='w', padx=20, pady=(4, 4))
+        tok_row = self.row(card)
+        ctk.CTkLabel(tok_row, text=tr('Токен управления:'), width=150, anchor='w').pack(side='left')
+        self.remote_token_entry = ctk.CTkEntry(tok_row, width=320, show='*')
+        ref = config.get('remote_control_token_ref') or 'remote_control_token'
+        existing_tok = secret_store.get(ref) or ''
+        self.remote_token_entry.insert(0, existing_tok)
+        self.remote_token_entry.pack(side='left', padx=(0, 8), pady=4)
+        self.button(tok_row, tr('Создать токен'), self._generate_remote_token, width=130)
+        self.button(tok_row, tr('Копировать'), lambda: self._copy_entry_text(self.remote_token_entry), width=110)
+
+        self.thin_client_var = tk.BooleanVar(value=bool(config.get('thin_client_mode', False)))
+        ctk.CTkCheckBox(card, text=tr('Режим лёгкого клиента (сниженная частота опроса, без локального GPU-мониторинга)'),
+            variable=self.thin_client_var).pack(anchor='w', padx=20, pady=(8, 2))
+        self.hotkeys_var = tk.BooleanVar(value=bool(config.get('global_hotkeys_enabled', True)))
+        ctk.CTkCheckBox(card, text=tr('Глобальные горячие клавиши: Ctrl+Alt+Shift+D (погасить экран), Ctrl+Alt+Shift+U (выгрузить модель)'),
+            variable=self.hotkeys_var).pack(anchor='w', padx=20, pady=(4, 6))
+
+        awake_row = self.row(card)
+        ctk.CTkLabel(awake_row, text=tr('Не давать ПК уснуть:'), width=170, anchor='w').pack(side='left')
+        self._awake_labels = {
+            'auto': tr('Авто (пока загружена модель)'),
+            'always': tr('Всегда включён'),
+            'off': tr('Выключен'),
+        }
+        cur_awake = config.get('keep_awake_mode') or 'auto'
+        self.keep_awake_combo = ctk.CTkOptionMenu(
+            awake_row,
+            values=[self._awake_labels[k] for k in self._awake_labels],
+            width=280,
+            height=36,
+            fg_color='#111b25',
+            button_color=EDGE,
+            dropdown_fg_color=PANEL,
+        )
+        self.keep_awake_combo.set(self._awake_labels.get(cur_awake, self._awake_labels['auto']))
+        self.keep_awake_combo.pack(side='left', padx=(0, 12), pady=(5, 6))
+
+        btn_row = self.row(card)
+        self.button(btn_row, tr('Сохранить настройки режима'), self._save_control_settings, True, width=220)
+        self.button(btn_row, tr('Мастер первичной настройки…'), self._open_first_run_wizard, width=230)
+
+    def _generate_remote_token(self):
+        import secrets
+        token = 'laas-ctl-' + secrets.token_urlsafe(24)
+        self.remote_token_entry.delete(0, 'end')
+        self.remote_token_entry.insert(0, token)
+        self._copy_entry_text(self.remote_token_entry)
+
+    def _save_control_settings(self):
+        from ..secrets_store import secret_store
+        ref = config.get('remote_control_token_ref') or 'remote_control_token'
+        tok = self.remote_token_entry.get().strip() if hasattr(self, 'remote_token_entry') else ''
+        if tok:
+            secret_store.set(ref, tok)
+        selected_label = self.keep_awake_combo.get() if hasattr(self, 'keep_awake_combo') else ''
+        awake_mode = next((k for k, v in getattr(self, '_awake_labels', {}).items() if v == selected_label), 'auto')
+        hotkeys_on = bool(self.hotkeys_var.get())
+        config.update({
+            'remote_control_enabled': bool(self.remote_control_var.get()),
+            'remote_control_token_ref': ref,
+            'thin_client_mode': bool(self.thin_client_var.get()),
+            'global_hotkeys_enabled': hotkeys_on,
+            'keep_awake_mode': awake_mode,
+        })
+        self._setup_global_hotkeys(hotkeys_on)
+        self._sync_keep_awake(list(getattr(self, 'ready_model_ids', [])))
+        self._refresh_tray(rebuild=True)
+        self.status_label.configure(text=tr('Настройки режима и удалённого управления сохранены.'), text_color=ACCENT)
+
+    def _setup_global_hotkeys(self, enabled):
+        try:
+            if not enabled:
+                if getattr(self, '_hotkeys', None) is not None:
+                    self._hotkeys.stop()
+                    self._hotkeys = None
+                return
+            if getattr(self, '_hotkeys', None) is not None:
+                return
+            from ..hotkeys import GlobalHotkeyManager
+            mgr = GlobalHotkeyManager({
+                'display_off': lambda: self.events.put(('tray_action', ('display_off', None), None)),
+                'unload_model': lambda: self.events.put(('tray_action', ('model', 'none'), None)),
+            })
+            mgr.start()
+            self._hotkeys = mgr
+        except Exception:
+            logging.getLogger(__name__).debug('Global hotkeys unavailable', exc_info=True)
+
+    def _sync_keep_awake(self, running):
+        mode = config.get('keep_awake_mode') or 'auto'
+        want = (mode == 'always') or (mode == 'auto' and bool(running))
+        if want == getattr(self, '_keep_awake_active', False):
+            return
+        self._keep_awake_active = want
+        try:
+            from ..display_power import set_keep_awake
+            set_keep_awake(want)
+        except Exception:
+            logging.getLogger(__name__).debug('Keep awake toggle failed', exc_info=True)
+
     def _dispatch_tray(self, action, value=None):
         if action == 'page':
             self.restore_window(page_name=value)
@@ -1645,6 +1810,10 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                 os.startfile(str(ld))
         elif action == 'quit':
             self.quit_app()
+        elif action == 'keep_awake':
+            config.set('keep_awake_mode', value)
+            self._sync_keep_awake(list(getattr(self, 'ready_model_ids', [])))
+            self._refresh_tray(rebuild=True)
         elif action == 'display_off':
             from ..display_power import schedule_display_off
             if not schedule_display_off() and hasattr(self, 'status_label'):
@@ -1685,6 +1854,12 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             self.worker(gpu_mode_manager.start_backend, label=tr('Запуск сервера моделей'))
         elif action.startswith('service_'):
             self._service_action(action.removeprefix('service_'), value)
+        elif action == 'switch_engine':
+            target_id = next(iter(self.ready_model_ids), None) or (self.model_combo.get() if hasattr(self, 'model_combo') else None)
+            if target_id and target_id != 'none':
+                self._set_profile_engine(target_id, value)
+        elif action == 'preset':
+            self.worker(lambda: self.controller.apply_preset(value), label=tr('Применение сценария'))
         elif action == 'tray_style':
             config.set('tray_style', value)
             if hasattr(self, 'tray_style_choice') and self.tray_style_choice.winfo_exists():
@@ -1736,6 +1911,17 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             update_manager.unsubscribe(self._on_station_update_event)
         self.startup_cancel.set()
         self.stop_event.set()
+        if getattr(self, '_hotkeys', None) is not None:
+            try:
+                self._hotkeys.stop()
+            except Exception:
+                pass
+        if getattr(self, '_keep_awake_active', False):
+            try:
+                from ..display_power import set_keep_awake
+                set_keep_awake(False)
+            except Exception:
+                pass
         if hasattr(self, '_tray_wakeup'):
             self._tray_wakeup.set()
         for job in self.tk.splitlist(self.tk.call('after', 'info')):

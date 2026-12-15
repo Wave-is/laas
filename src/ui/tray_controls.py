@@ -84,7 +84,7 @@ class TrayControls:
             checked=lambda item, id=id: bool(self.topology) and gpu_mode_manager.current_quick_mode(self.topology) == id)
             for id, label, _ in gpu_mode_manager.QUICK_GPU_MODES]
         from .. import model_server
-        services = [Item(tr('Сервер моделей (llama-swap)'), Menu(
+        services = [Item(tr('Сервер моделей'), Menu(
             Item(lambda item: self._server_tray_text(), None, enabled=False), Menu.SEPARATOR,
             command(tr('Запустить сервер'), 'backend_start', enabled=enabled),
             command(tr('Остановить сервер'), 'backend_stop', enabled=enabled))), Menu.SEPARATOR]
@@ -94,11 +94,29 @@ class TrayControls:
                 command(ACTION_LABELS[action], 'service_' + action, id, enabled=enabled)
                 for action in service_actions(profile)])))
         services.append(command(tr('Настроить службы…'), 'page', 'services'))
+        engine_sub = Item(tr('Движок'), Menu(
+            command('llama.cpp', 'switch_engine', 'llama_cpp', enabled=enabled),
+            command('seppia', 'switch_engine', 'seppia', enabled=enabled)))
+        model_items = (models or [Item(tr('Добавьте профиль модели'), None, enabled=False)]) + [
+            Menu.SEPARATOR, engine_sub, Menu.SEPARATOR,
+            command(tr('Выгрузить модель'), 'model', 'none', enabled=enabled)]
+        preset_items = [command(p.name, 'preset', p.id, enabled=enabled)
+                        for p in profile_storage.station_presets.values()]
+        keep_awake_modes = [
+            ('auto', tr('Авто (пока загружена модель)')),
+            ('always', tr('Всегда включён')),
+            ('off', tr('Выключен')),
+        ]
+        keep_awake_menu = Menu(*[
+            command(label, 'keep_awake', mode,
+                    checked=lambda item, m=mode: (config.get('keep_awake_mode') or 'auto') == m)
+            for mode, label in keep_awake_modes
+        ])
         return Menu(
             command(tr('Открыть LAAS'), 'page', 'station', default=True),
             Item(lambda item: self._tray_status_text(), None, enabled=False), Menu.SEPARATOR,
-            Item(tr('Модель'), Menu(*(models or [Item(tr('Добавьте профиль модели'), None, enabled=False)]),
-                 Menu.SEPARATOR, command(tr('Выгрузить модель'), 'model', 'none', enabled=enabled))),
+            Item(tr('Модель'), Menu(*model_items)),
+            Item(tr('Сценарии'), Menu(*(preset_items or [Item(tr('Сценарии не настроены'), None, enabled=False)]))),
             Item(tr('Агенты и интерфейсы'), Menu(*agents)),
             Menu.SEPARATOR, *gpu_entries, Menu.SEPARATOR,
             Item(tr('Службы'), Menu(*services)), Menu.SEPARATOR,
@@ -106,7 +124,8 @@ class TrayControls:
                 checked=lambda item, key=key: config.get('tray_style') == key) for key, label in STYLES.items()])),
             command(tr('Настроить показатели трея…'), 'page', 'settings'),
             command(tr('Папка журналов'), 'logs'),
-            command(tr('Погасить экран'), 'display_off'), Menu.SEPARATOR,
+            command(tr('Погасить экран'), 'display_off'),
+            Item(tr('Не давать ПК уснуть'), keep_awake_menu), Menu.SEPARATOR,
             command(tr('Выход из Station'), 'quit'))
 
     def _tray_status_text(self):

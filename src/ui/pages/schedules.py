@@ -73,14 +73,31 @@ class SchedulesPage:
 
     def _schedules_poll(self, topology, backend_info, running):
         try:
-            self.schedule_manager.poll(backend_info)
+            enriched = dict(backend_info or {})
+            online = bool(enriched.get('online'))
+            if 'active_model' not in enriched:
+                if running:
+                    enriched['active_model'] = running[0]
+                elif online:
+                    enriched['active_model'] = config.get('active_model_profile', 'none') or 'none'
+                else:
+                    enriched['active_model'] = 'none'
+            sampler = getattr(self, 'metrics_sampler', None)
+            if sampler is not None:
+                latest_srv = ((getattr(sampler, 'latest', None) or {}).get('server') or {})
+                if 'in_flight' not in enriched:
+                    enriched['in_flight'] = latest_srv.get('in_flight') or 0
+                prev_srv = ((getattr(sampler, 'previous', None) or {}).get('server') or {})
+                if 'requests_total' not in enriched and prev_srv.get('requests_total') is not None:
+                    enriched['requests_total'] = prev_srv.get('requests_total')
+            self.schedule_manager.poll(enriched)
         except Exception:
             log.exception('Schedules poll error')
 
     def _execute_schedule_action(self, action: str, target: str):
         def task():
             if action == 'gpu_profile':
-                return gpu_mode_manager.apply_gpu_profile(target)
+                return gpu_mode_manager.apply_gpu_profile_only(target)
             elif action == 'model_profile':
                 return gpu_mode_manager.apply_model_profile_only(target)
             elif action == 'unload_model':
@@ -107,6 +124,18 @@ class SchedulesPage:
     def _refresh_schedules_ui(self):
         self.schedule_manager.load_schedules()
         self._render_tasks_list()
+        if hasattr(self, 'idle_status_label') and self.idle_status_label.winfo_exists():
+            enabled = bool(config.get('idle_unload_enabled', False))
+            mins = int(config.get('idle_unload_timeout_minutes', 30))
+            if enabled:
+                model = getattr(self.schedule_manager, 'last_model', None)
+                if model and model != 'none':
+                    text = tr('Автовыгрузка включена ({mins} мин) · текущая модель: {model}', mins=mins, model=model)
+                else:
+                    text = tr('Автовыгрузка включена ({mins} мин) · модель не загружена', mins=mins)
+            else:
+                text = tr('Автовыгрузка при простое выключена.')
+            self.idle_status_label.configure(text=text)
 
     def _render_tasks_list(self):
         for child in self.schedules_list_frame.winfo_children():

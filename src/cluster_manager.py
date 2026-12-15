@@ -10,17 +10,32 @@ import logging
 import os
 import platform
 import re
+import socket
 import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 from .config import config
 
 log = logging.getLogger(__name__)
 
 HISTORY_MAX = 60  # ~2-3 minutes of timeline data
+
+
+def send_wake_on_lan(mac_address: str, broadcast_ip: str = '255.255.255.255', port: int = 9) -> bool:
+    """Send a Wake-on-LAN UDP magic packet (FF*6 + MAC*16) to wake a sleeping cluster PC."""
+    cleaned = re.sub(r'[^0-9a-fA-F]', '', mac_address or '')
+    if len(cleaned) != 12:
+        raise ValueError('Invalid MAC address (expected 6 hex pairs, e.g. AA:BB:CC:DD:EE:FF)')
+    mac_bytes = bytes.fromhex(cleaned)
+    packet = b'\xff' * 6 + mac_bytes * 16
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.sendto(packet, (broadcast_ip, int(port)))
+    return True
 
 DEFAULT_NODES = [
     {
@@ -169,6 +184,10 @@ class ClusterManager:
                 url_el.text = str(n.get("url", ""))
                 tel_el = ET.SubElement(node_el, "telemetry_url")
                 tel_el.text = str(n.get("telemetry_url", ""))
+                mac_el = ET.SubElement(node_el, "mac")
+                mac_el.text = str(n.get("mac", ""))
+                tok_el = ET.SubElement(node_el, "control_token_ref")
+                tok_el.text = str(n.get("control_token_ref", ""))
                 notes_el = ET.SubElement(node_el, "notes")
                 notes_el.text = str(n.get("notes", ""))
 
@@ -236,6 +255,8 @@ class ClusterManager:
             ntype = (n_el.findtext("type") or "llama_server").strip()
             url = (n_el.findtext("url") or "").strip()
             tel_url = (n_el.findtext("telemetry_url") or "").strip()
+            mac = (n_el.findtext("mac") or "").strip()
+            control_token_ref = (n_el.findtext("control_token_ref") or "").strip()
             notes = (n_el.findtext("notes") or "").strip()
 
             if not url:
@@ -247,6 +268,8 @@ class ClusterManager:
                 "type": ntype,
                 "url": url,
                 "telemetry_url": tel_url,
+                "mac": mac,
+                "control_token_ref": control_token_ref,
                 "enabled": enabled,
                 "notes": notes
             })
@@ -460,7 +483,7 @@ class ClusterManager:
             return self._poll_laas_exporter(target, t0)
         else:
             # Default llama_server with optional telemetry_url
-            return self._poll_llama_server(url, telemetry_url, t0)
+            return self._poll_llama_server(url, telemetry_url, t0, node=node)
 
     def _poll_local_renderpc(self, node, t0):
         # RenderPC local GPU via nvidia-smi
@@ -496,72 +519,63 @@ class ClusterManager:
         }
 
     def _poll_llama_swap(self, base_url, t0):
-        # Queries Prometheus metrics from llama-swap
-        url = f"{base_url}/metrics?model=qwen3.8-27b-production"
+        # Queries Prometheus metrics and /running from llama-swap dynamically
+        url = f"{base_url}/metrics"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "laas-cluster"})
             with urllib.request.urlopen(req, timeout=2.0) as resp:
                 text = resp.read().decode("utf-8", errors="ignore")
 
-            gpu0 = {"name": "NVIDIA RTX A5000 #0", "vram_total_gb": 24.0}
-            gpu1 = {"name": "NVIDIA RTX A5000 #1", "vram_total_gb": 24.0}
+            from .metrics_history import parse_prometheus, gpus_from_swap_metrics
+            samples = parse_prometheus(text)
+            gpu_map = gpus_from_swap_metrics(samples)
+            gpus = []
+            for uuid_key, g in sorted(gpu_map.items(), key=lambda item: (item[1].get('index') is None, item[1].get('index') or 0, item[0])):
+                v_tot = round((g.get("vram_total") or 0) / 1024.0, 2) if g.get("vram_total") else 0.0
+                v_used = round((g.get("vram_used") or 0) / 1024.0, 2) if g.get("vram_used") is not None else 0.0
+                gpus.append({
+                    "index": g.get("index") if g.get("index") is not None else len(gpus),
+                    "name": g.get("name") or f"GPU #{len(gpus)}",
+                    "util_percent": round(float(g.get("load") or 0.0), 1),
+                    "temp_c": round(float(g.get("temp") or 0.0), 1),
+                    "power_w": round(float(g.get("power") or 0.0), 1),
+                    "vram_used_gb": v_used,
+                    "vram_total_gb": v_tot,
+                })
+
             cpu_utils = []
-            mem_total, mem_used = 0, 0
+            mem_total, mem_used = 0.0, 0.0
+            for name, _labels, val in samples:
+                if name == "llamaswap_cpu_util_percent":
+                    cpu_utils.append(val)
+                elif name == "llamaswap_memory_total_bytes":
+                    mem_total = val
+                elif name == "llamaswap_memory_used_bytes":
+                    mem_used = val
 
-            for line in text.splitlines():
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if line.startswith("llamaswap_cpu_util_percent"):
-                    try:
-                        cpu_utils.append(float(line.split()[-1]))
-                    except:
-                        pass
-                elif line.startswith("llamaswap_memory_total_bytes"):
-                    try:
-                        mem_total = float(line.split()[-1])
-                    except:
-                        pass
-                elif line.startswith("llamaswap_memory_used_bytes"):
-                    try:
-                        mem_used = float(line.split()[-1])
-                    except:
-                        pass
-                elif 'id="0"' in line:
-                    val = float(line.split()[-1])
-                    if "gpu_util_percent" in line:
-                        gpu0["util_percent"] = round(val, 1)
-                    elif "gpu_temperature_celsius" in line:
-                        gpu0["temp_c"] = round(val, 1)
-                    elif "gpu_power_draw_watts" in line:
-                        gpu0["power_w"] = round(val, 1)
-                    elif "gpu_memory_used_bytes" in line:
-                        gpu0["vram_used_gb"] = round(val / (1024**3), 2)
-                elif 'id="1"' in line:
-                    val = float(line.split()[-1])
-                    if "gpu_util_percent" in line:
-                        gpu1["util_percent"] = round(val, 1)
-                    elif "gpu_temperature_celsius" in line:
-                        gpu1["temp_c"] = round(val, 1)
-                    elif "gpu_power_draw_watts" in line:
-                        gpu1["power_w"] = round(val, 1)
-                    elif "gpu_memory_used_bytes" in line:
-                        gpu1["vram_used_gb"] = round(val / (1024**3), 2)
+            active_models = []
+            try:
+                r_req = urllib.request.Request(f"{base_url}/running", headers={"User-Agent": "laas-cluster"})
+                with urllib.request.urlopen(r_req, timeout=1.5) as r_resp:
+                    running_rows = json.loads(r_resp.read().decode("utf-8", errors="ignore")).get("running", []) or []
+                    active_models = [r.get("model") for r in running_rows if isinstance(r, dict) and r.get("model") and r.get("state") == "ready"]
+            except Exception:
+                pass
 
-            is_active = (gpu0.get("util_percent", 0) > 10 or gpu1.get("util_percent", 0) > 10)
+            is_active = bool(active_models) or any(g.get("util_percent", 0) > 10 for g in gpus)
 
             return {
                 "status": "online",
                 "latency_ms": round((time.time() - t0) * 1000),
-                "model": "qwen3.8-27b-production (256K, MTP3)",
-                "gpus": [gpu0, gpu1],
+                "model": ", ".join(active_models) if active_models else "",
+                "gpus": gpus,
                 "cpu_util": round(sum(cpu_utils) / len(cpu_utils), 1) if cpu_utils else 0.0,
                 "ram_used_gb": round(mem_used / (1024**3), 1) if mem_total else 0.0,
                 "ram_total_gb": round(mem_total / (1024**3), 1) if mem_total else 0.0,
                 "inference": {
                     "online": True,
                     "is_processing": is_active,
-                    "n_ctx": 262144
+                    "n_ctx": 65536
                 }
             }
         except Exception as e:
@@ -579,7 +593,7 @@ class ClusterManager:
         except Exception as e:
             return {"status": "offline", "error": str(e), "latency_ms": round((time.time() - t0) * 1000)}
 
-    def _poll_llama_server(self, base_url, telemetry_url, t0):
+    def _poll_llama_server(self, base_url, telemetry_url, t0, node=None):
         # Queries /slots from llama-server
         slots_url = f"{base_url}/slots"
         slots = []
@@ -595,16 +609,16 @@ class ClusterManager:
             except:
                 return {"status": "offline", "error": str(e), "latency_ms": round((time.time() - t0) * 1000)}
 
-        slot = slots[0] if slots else {}
+        slot = slots[0] if isinstance(slots, list) and slots else {}
         is_processing = slot.get("is_processing", False)
-        n_ctx = slot.get("n_ctx") or (81920 if ("a4000" in node_id.lower() or "friend" in node_id.lower()) else 65536)
+        n_ctx = slot.get("n_ctx") or 65536
         prompt_tokens = slot.get("n_prompt_tokens", 0)
         prompt_cached = slot.get("n_prompt_tokens_cache", 0)
         next_tok = slot.get("next_token", [{}])[0] if slot.get("next_token") else {}
         decoded_tokens = next_tok.get("n_decoded", 0)
         remain_tokens = next_tok.get("n_remain", 0)
 
-        gpu_info = {"name": "NVIDIA RTX A4000", "vram_total_gb": 16.0}
+        gpus = [{"name": "GPU", "vram_total_gb": 0.0}]
         cpu_util = None
         ram_used = None
         ram_total = None
@@ -613,7 +627,7 @@ class ClusterManager:
         if telemetry_url:
             tel_data = self._fetch_telemetry_metrics(telemetry_url)
             if tel_data.get("gpus"):
-                gpu_info = tel_data["gpus"][0]
+                gpus = tel_data["gpus"]
             if tel_data.get("cpu_util") is not None:
                 cpu_util = tel_data["cpu_util"]
             if tel_data.get("ram_used_gb") is not None:
@@ -624,7 +638,7 @@ class ClusterManager:
         result = {
             "status": "online",
             "latency_ms": round((time.time() - t0) * 1000),
-            "gpus": [gpu_info],
+            "gpus": gpus,
             "inference": {
                 "online": True,
                 "is_processing": is_processing,
@@ -896,6 +910,39 @@ class ClusterManager:
 
     def test_node(self, node_data):
         return self._poll_single_node(node_data)
+
+    def remote_control_request(self, node, path, payload=None, timeout=15.0, token=None):
+        """Call authenticated LAAS telemetry/control endpoint on a cluster node."""
+        from .secrets_store import secret_store
+        tel_url = (node.get('telemetry_url') or '').strip()
+        base = ''
+        if tel_url:
+            parts = urlsplit(tel_url)
+            if parts.scheme and parts.netloc:
+                base = f'{parts.scheme}://{parts.netloc}'
+        if not base:
+            parts = urlsplit((node.get('url') or '').strip())
+            if not parts.hostname:
+                raise ValueError('Node URL is missing hostname')
+            base = f"{parts.scheme or 'http'}://{parts.hostname}:{int(config.get('telemetry_port', 9273))}"
+        tok = token
+        if not tok and node.get('control_token_ref'):
+            tok = secret_store.get(node['control_token_ref'])
+        if not tok:
+            raise ValueError('Control token is not configured for this node')
+        data = json.dumps(payload).encode('utf-8') if payload is not None else None
+        headers = {
+            'Authorization': f'Bearer {tok}',
+            'User-Agent': 'LAAS-Cluster-Control/1.0',
+            'Accept': 'application/json',
+        }
+        if data is not None:
+            headers['Content-Type'] = 'application/json'
+        req = urllib.request.Request(base.rstrip('/') + path, data=data, headers=headers,
+                                     method='POST' if payload is not None else 'GET')
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode('utf-8', errors='replace')
+            return json.loads(raw) if raw else {}
 
 
 # Global singleton instance

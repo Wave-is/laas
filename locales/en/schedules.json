@@ -44,5 +44,8 @@
   "Ср": "Wed",
   "Удалить": "Delete",
   "Укажите время в формате ЧЧ:ММ (от 00:00 до 23:59)": "Specify time in HH:MM format (from 00:00 to 23:59)",
-  "Чт": "Thu"
+  "Чт": "Thu",
+  "Автовыгрузка включена ({mins} мин) · модель не загружена": "Idle auto-unload enabled ({mins} min) · no model loaded",
+  "Автовыгрузка включена ({mins} мин) · текущая модель: {model}": "Idle auto-unload enabled ({mins} min) · current model: {model}",
+  "Автовыгрузка при простое выключена.": "Idle auto-unload is disabled."
 }

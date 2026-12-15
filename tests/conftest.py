@@ -17,6 +17,9 @@ os.environ['HERMES_HOME'] = str(Path(_sandbox.name) / 'hermes')
 os.environ['PI_CODING_AGENT_DIR'] = str(Path(_sandbox.name) / 'pi')
 os.environ['OPENCLAW_HOME'] = str(Path(_sandbox.name) / 'openclaw')
 os.environ['OPENCLAW_STATE_DIR'] = os.environ['OPENCLAW_HOME']
+os.environ['CLAUDE_CONFIG_DIR'] = str(Path(_sandbox.name) / 'claude')
+os.environ['CODEX_HOME'] = str(Path(_sandbox.name) / 'codex')
+os.environ['OPENCODE_CONFIG_DIR'] = str(Path(_sandbox.name) / 'opencode')
 os.environ.pop('OPENCLAW_CONFIG_PATH', None)
 atexit.register(_sandbox.cleanup)
 

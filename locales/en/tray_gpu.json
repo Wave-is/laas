@@ -120,5 +120,13 @@
   "Недопустимый режим GPU: {mode}. Ожидается TCC или WDDM.": "Invalid GPU mode: {mode}. Expected TCC or WDDM.",
   "Переключение GPU не требуется: целевой режим {mode} уже активен.": "GPU switch not needed: target mode {mode} is already active.",
   "Погасить экран": "Turn off display",
-  "Выключение экрана доступно только в Windows.": "Turning off the display is only available on Windows."
+  "Выключение экрана доступно только в Windows.": "Turning off the display is only available on Windows.",
+  "Авто (пока загружена модель)": "Auto (while model loaded)",
+  "Всегда включён": "Always on",
+  "Выключен": "Off",
+  "Движок": "Engine",
+  "Не давать ПК уснуть": "Keep PC awake",
+  "Сервер моделей": "Model server",
+  "Сценарии": "Presets",
+  "Сценарии не настроены": "No presets configured"
 }

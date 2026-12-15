@@ -212,5 +212,6 @@
   "Недопустимое значение seppia_kv_quant": "Неприпустиме значення seppia_kv_quant",
   "Недопустимое значение seppia_drafter": "Неприпустиме значення seppia_drafter",
   "Недопустимое значение seppia_vision_mode": "Неприпустиме значення seppia_vision_mode",
-  "{key}: нужно неотрицательное число": "{key}: потрібне невід'ємне число"
+  "{key}: нужно неотрицательное число": "{key}: потрібне невід'ємне число",
+  "keep_awake_mode: допустимы значения auto, always или off": "keep_awake_mode: допустимі значення auto, always або off"
 }

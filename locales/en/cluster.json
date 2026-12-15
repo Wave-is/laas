@@ -85,5 +85,13 @@
   "Последнее обновление: {time}": "Last updated: {time}",
   "Опрос...": "Polling...",
   "Не обновлялось": "Not updated",
-  "Ожидание...": "Waiting..."
+  "Ожидание...": "Waiting...",
+  "MAC-адрес (Wake-on-LAN, необязательно):": "MAC address (Wake-on-LAN, optional):",
+  "Выгрузить": "Unload",
+  "Выполнено": "Done",
+  "Не удалось отправить Wake-on-LAN: {error}": "Failed to send Wake-on-LAN: {error}",
+  "Остановка сервера": "Stopping server",
+  "Отправлен сигнал Wake-on-LAN на {name} ({mac}).": "Wake-on-LAN magic packet sent to {name} ({mac}).",
+  "Токен управления (необязательно):": "Control token (optional):",
+  "⚡ Разбудить (WoL)": "⚡ Wake (WoL)"
 }

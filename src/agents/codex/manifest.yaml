@@ -1,0 +1,7 @@
+id: codex
+name: OpenAI Codex CLI
+class: CodexAdapter
+optional: true
+provider_sync: false
+home_environment: CODEX_HOME
+releases_url: https://github.com/openai/codex/releases

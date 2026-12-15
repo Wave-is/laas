@@ -23,6 +23,7 @@ class AiderAdapter(AgentRuntimeAdapter):
         if not model:return unsupported(tr('Сначала выберите модель в Station, затем откройте Aider.'))
         if '--model' not in self.help_text:return unsupported(tr('Эта версия Aider не поддерживает выбор модели при запуске (--model). Обновите Aider.'))
         args=self.command+['--model','openai/'+(model.backend_model_id)]
-        env=dict(OPENAI_API_BASE=model.endpoint,OPENAI_API_KEY='local-station')
+        from ...model_server import effective_api_key
+        env=dict(OPENAI_API_BASE=model.endpoint,OPENAI_API_KEY=effective_api_key())
         try:return Result(Support.SUPPORTED,data=supervisor.start('agent:'+self.id,args,cwd=workspace,env=env,visible=True))
         except Exception as exc:return Result(Support.ERROR,str(exc))

@@ -340,6 +340,22 @@ class ClusterPage:
                                   text_color=MUTED)
         status_lbl.pack(side='left', padx=(0, 14))
 
+        if node.get('mac'):
+            ctk.CTkButton(
+                right_hdr, text=tr('⚡ Разбудить (WoL)'), width=120, height=26, fg_color='#1b4332', hover_color='#2ea043',
+                font=('Segoe UI', 11, 'bold'), command=lambda n=node: self._wake_cluster_node(n)
+            ).pack(side='left', padx=(0, 6))
+
+        if node.get('control_token_ref'):
+            ctk.CTkButton(
+                right_hdr, text=tr('Выгрузить'), width=80, height=26, fg_color='#2c3e50', hover_color='#3b5268',
+                font=('Segoe UI', 11), command=lambda n=node: self._remote_node_action(n, '/api/control/model/unload', tr('Выгрузка модели'))
+            ).pack(side='left', padx=(0, 6))
+            ctk.CTkButton(
+                right_hdr, text=tr('Стоп'), width=56, height=26, fg_color='#4a2c2a', hover_color='#7a3b37',
+                font=('Segoe UI', 11), command=lambda n=node: self._remote_node_action(n, '/api/control/backend/stop', tr('Остановка сервера'))
+            ).pack(side='left', padx=(0, 6))
+
         if node.get('type') == 'comfyui':
             ctk.CTkButton(
                 right_hdr, text=tr('📢 Навык агентам'), width=120, height=26, fg_color='#8957e5', hover_color='#a371f7',
@@ -547,7 +563,7 @@ class ClusterPage:
     def _open_cluster_node_dialog(self, node=None):
         dlg = ctk.CTkToplevel(self)
         dlg.title(tr('Настройка узла кластера') if node else tr('Добавить узел кластера'))
-        dlg.geometry('520x450')
+        dlg.geometry('520x570')
         dlg.transient(self)
         dlg.grab_set()
 
@@ -594,6 +610,18 @@ class ClusterPage:
         if node:
             notes_entry.insert(0, node.get('notes', ''))
 
+        # MAC address (Wake-on-LAN)
+        ctk.CTkLabel(form, text=tr('MAC-адрес (Wake-on-LAN, необязательно):'), font=('Segoe UI', 12), text_color=MUTED).pack(anchor='w', pady=(8, 2))
+        mac_entry = ctk.CTkEntry(form, fg_color='#111b25', border_color=EDGE, height=32, placeholder_text='AA:BB:CC:DD:EE:FF')
+        mac_entry.pack(fill='x')
+        if node and node.get('mac'):
+            mac_entry.insert(0, node.get('mac', ''))
+
+        # Remote control token
+        ctk.CTkLabel(form, text=tr('Токен управления (необязательно):'), font=('Segoe UI', 12), text_color=MUTED).pack(anchor='w', pady=(8, 2))
+        token_entry = ctk.CTkEntry(form, fg_color='#111b25', border_color=EDGE, height=32, show='*')
+        token_entry.pack(fill='x')
+
         # Test result label
         test_res_lbl = ctk.CTkLabel(dlg, text='', font=('Segoe UI', 11))
         test_res_lbl.pack(padx=24, pady=4, anchor='w')
@@ -617,12 +645,21 @@ class ClusterPage:
             if not name or not url:
                 messagebox.showwarning(tr('Ошибка'), tr('Заполните название и адрес узла.'))
                 return
+            nid = node['id'] if node else f"node-{int(time.time())}"
+            token_val = token_entry.get().strip()
+            token_ref = node.get('control_token_ref', '') if node else ''
+            if token_val:
+                from ...secrets_store import secret_store
+                token_ref = f'cluster/{nid}/token'
+                secret_store.set(token_ref, token_val)
             ndata = {
-                'id': node['id'] if node else f"node-{int(time.time())}",
+                'id': nid,
                 'name': name,
                 'url': url,
                 'telemetry_url': telemetry_entry.get().strip(),
                 'type': type_combo.get(),
+                'mac': mac_entry.get().strip(),
+                'control_token_ref': token_ref,
                 'notes': notes_entry.get().strip(),
                 'enabled': True
             }
@@ -767,6 +804,43 @@ class ClusterPage:
             tr('Оповестить агентов'),
             "\n\n".join(parts)
         )
+
+    def _wake_cluster_node(self, node):
+        from ...cluster_manager import send_wake_on_lan
+        mac = node.get('mac', '')
+        name = node.get('name', node.get('id', ''))
+        def run():
+            try:
+                send_wake_on_lan(mac)
+                msg = tr('Отправлен сигнал Wake-on-LAN на {name} ({mac}).', name=name, mac=mac)
+                color = ACCENT
+            except Exception as exc:
+                msg = tr('Не удалось отправить Wake-on-LAN: {error}', error=exc)
+                color = WARNING
+            def ui():
+                if hasattr(self, 'status_label') and self.status_label.winfo_exists():
+                    self.status_label.configure(text=msg, text_color=color)
+            if hasattr(self, 'call_in_ui'):
+                self.call_in_ui(ui)
+        threading.Thread(target=run, name='laas-wol', daemon=True).start()
+
+    def _remote_node_action(self, node, path, label_text):
+        name = node.get('name', node.get('id', ''))
+        def run():
+            try:
+                res = self.cluster_manager.remote_control_request(node, path, payload={})
+                detail = res.get('Message') or tr('Выполнено')
+                msg = f'{name}: {detail}'
+                color = ACCENT if res.get('Success', True) else WARNING
+            except Exception as exc:
+                msg = f'{name}: {label_text} — {exc}'
+                color = WARNING
+            def ui():
+                if hasattr(self, 'status_label') and self.status_label.winfo_exists():
+                    self.status_label.configure(text=msg[:300], text_color=color)
+            if hasattr(self, 'call_in_ui'):
+                self.call_in_ui(ui)
+        threading.Thread(target=run, name='laas-remote-ctrl', daemon=True).start()
 
     def _open_discovery_dialog(self):
         ClusterDiscoveryDialog(self, self.cluster_manager, on_nodes_added=lambda: self._refresh_cluster_ui(rebuild=True))

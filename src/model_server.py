@@ -44,6 +44,14 @@ def api_url() -> str:
     return local_url() + '/v1'
 
 
+def api_key() -> str:
+    return str(config.get('llama_swap_api_key') or '').strip()
+
+
+def effective_api_key() -> str:
+    return api_key() or 'local-station'
+
+
 def lan_addresses():
     """IPv4 addresses of active network adapters, excluding loopback and link-local."""
     try:

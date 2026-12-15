@@ -37,6 +37,13 @@ DEFAULT_SETTINGS = {
     'app_update_check': True,
     'app_update_auto_download': True,
     'app_update_interval_hours': 4,
+    'keep_awake_mode': 'auto',
+    'global_hotkeys_enabled': False,
+    'remote_control_enabled': False,
+    'remote_control_token_ref': '',
+    'thin_client_mode': False,
+    'llama_swap_api_key': '',
+    'first_run_completed': False,
 }
 
 class AppConfig:
@@ -60,11 +67,20 @@ class AppConfig:
         self._data['startup'] = startup_settings(self._data.get('startup'))
         from .tray_settings import validate_tray
         validate_tray(self._data)
-        for key in ('llama_swap_lan_access', 'suppress_gpu_switch_warning', 'app_update_check', 'app_update_auto_download'):
+        for key in (
+            'llama_swap_lan_access',
+            'suppress_gpu_switch_warning',
+            'app_update_check',
+            'app_update_auto_download',
+            'global_hotkeys_enabled',
+            'remote_control_enabled',
+            'thin_client_mode',
+            'first_run_completed',
+        ):
             if type(self._data.get(key)) is not bool:
                 raise ConfigurationError(tr('{key}: нужно логическое значение (true/false)', key=key))
-        if type(self._data.get('suppress_gpu_switch_warning')) is not bool:
-            raise ConfigurationError(tr('{key}: нужно логическое значение (true/false)', key='suppress_gpu_switch_warning'))
+        if self._data.get('keep_awake_mode') not in ('auto', 'always', 'off'):
+            raise ConfigurationError(tr('keep_awake_mode: допустимы значения auto, always или off'))
         interval = self._data.get('poll_interval_sec')
         if type(interval) not in (int, float) or not math.isfinite(interval) or not 2 <= interval <= 300:
             raise ConfigurationError(tr('poll_interval_sec: нужно число от 2 до 300 секунд'))

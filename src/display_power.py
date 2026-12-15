@@ -11,6 +11,33 @@ WM_SYSCOMMAND = 0x0112
 SC_MONITORPOWER = 0xF170
 MONITOR_OFF = 2
 
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+
+
+def _default_set_execution_state():
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.windll.kernel32
+    fn = kernel32.SetThreadExecutionState
+    fn.argtypes = [wintypes.DWORD]
+    fn.restype = wintypes.DWORD
+    return fn
+
+
+def set_keep_awake(enabled: bool, set_exec_state=None) -> bool:
+    """Prevent Windows idle sleep while still allowing displays to power off."""
+    if set_exec_state is None and sys.platform != 'win32':
+        return False
+    flags = (ES_CONTINUOUS | ES_SYSTEM_REQUIRED) if enabled else ES_CONTINUOUS
+    try:
+        fn = set_exec_state or _default_set_execution_state()
+        return bool(fn(flags))
+    except Exception:
+        log.exception('Failed to update execution state (keep_awake=%s)', enabled)
+        return False
+
 
 def _default_post_message():
     import ctypes

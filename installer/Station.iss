@@ -33,7 +33,11 @@ UsePreviousLanguage=yes
 UninstallDisplayIcon={app}\LocalAgentAIStation.exe
 SetupIconFile=..\assets\brand\station.ico
 OutputDir=..\dist\release
+#ifdef CoreOnly
+OutputBaseFilename=LocalAgentAIStation-{#AppVersion}-Update-x64
+#else
 OutputBaseFilename=LocalAgentAIStation-{#AppVersion}-Setup-x64
+#endif
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -77,7 +81,9 @@ Source: "..\dist\dependency-versions.json"; DestDir: "{app}"
 Source: "..\dist\build-requirements.lock.txt"; DestDir: "{app}"
 Source: "..\dist\BUILD.json"; DestDir: "{app}"; Flags: ignoreversion
 ; Bundled model engine (llama.cpp + llama-swap + seppia), staged by build_installer.ps1 -EngineDir.
+#ifndef CoreOnly
 Source: "..\dist\engine\*"; DestDir: "{app}\engine"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist restartreplace
+#endif
 ; GPU mode helper service files — copied to {app}\tools\ but NOT auto-installed.
 ; User installs the service via Station Settings (one-time UAC prompt).
 ; restartreplace lets Windows update the EXE while service is stopped/restarted.

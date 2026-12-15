@@ -35,6 +35,7 @@ def main():
     exe = onedir_exe if onedir_exe.exists() else (dist / 'LocalAgentAIStation.exe')
     source = out / f'LocalAgentAIStation-{VERSION}-source.zip'
     installer = out / f'LocalAgentAIStation-{VERSION}-Setup-x64.exe'
+    compact_installer = out / f'LocalAgentAIStation-{VERSION}-Update-x64.exe'
     if args.finalize:
         manifest = json.loads((dist / 'BUILD.json').read_text(encoding='utf-8'))
         assert manifest['source_commit'] == git('rev-parse', 'HEAD'), 'Source commit changed during build'
@@ -42,8 +43,11 @@ def main():
         assert installer.is_file() and installer.stat().st_size > 1_000_000
         manifest['installer_sha256'] = sha(installer)
         manifest['source_archive_sha256'] = sha(source)
-        (out / 'BUILD.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
         files = [installer, source, out / 'BUILD.json']
+        if compact_installer.is_file() and compact_installer.stat().st_size > 1_000_000:
+            manifest['update_installer_sha256'] = sha(compact_installer)
+            files.append(compact_installer)
+        (out / 'BUILD.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
         (out / 'SHA256SUMS.txt').write_text(''.join(f'{sha(p)}  {p.name}\n' for p in files), encoding='ascii')
         print(json.dumps({'version': VERSION, 'assets': [p.name for p in files]}, indent=2))
         return

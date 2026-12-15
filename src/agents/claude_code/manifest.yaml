@@ -1,0 +1,7 @@
+id: claude-code
+name: Claude Code
+class: ClaudeCodeAdapter
+optional: true
+provider_sync: true
+home_environment: CLAUDE_CONFIG_DIR
+releases_url: https://code.claude.com/docs/en/overview

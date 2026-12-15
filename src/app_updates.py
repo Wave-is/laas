@@ -89,10 +89,13 @@ def check(current=VERSION, fetch=None):
             continue
         if best is None or compare(version, best['version']) > 0:
             installer = None
+            compact_installer = None
             checksums = None
             for a in row.get('assets', []):
                 name = a.get('name', '')
-                if name.endswith('-Setup-x64.exe') or (name.startswith('LocalAgentAIStation') and name.endswith('.exe')):
+                if name.endswith('-Update-x64.exe'):
+                    compact_installer = a
+                elif name.endswith('-Setup-x64.exe') or (name.startswith('LocalAgentAIStation') and name.endswith('.exe')):
                     installer = a
                 elif name == 'SHA256SUMS.txt':
                     checksums = a
@@ -106,6 +109,9 @@ def check(current=VERSION, fetch=None):
                 'installer_url': installer.get('browser_download_url') if installer else None,
                 'installer_name': installer.get('name') if installer else None,
                 'installer_size': installer.get('size', 0) if installer else 0,
+                'update_installer_url': compact_installer.get('browser_download_url') if compact_installer else None,
+                'update_installer_name': compact_installer.get('name') if compact_installer else None,
+                'update_installer_size': compact_installer.get('size', 0) if compact_installer else 0,
                 'checksums_url': checksums.get('browser_download_url') if checksums else None,
             }
     if best and compare(best['version'], current) > 0:
@@ -180,6 +186,32 @@ class UpdateManager:
     def is_running_from_source(self):
         return not getattr(sys, 'frozen', False)
 
+    @staticmethod
+    def _has_local_engines():
+        if not getattr(sys, 'frozen', False):
+            return False
+        engine_root = Path(sys.executable).resolve().parent / 'engine'
+        return (
+            (engine_root / 'llama.cpp' / 'llama-server.exe').is_file()
+            and (engine_root / 'seppia' / 'seppia.exe').is_file()
+        )
+
+    def select_download_asset(self, release_info=None, prefer_compact=None):
+        info = release_info or self.release_info or {}
+        if prefer_compact is None:
+            prefer_compact = self._has_local_engines()
+        if prefer_compact and info.get('update_installer_url'):
+            return (
+                info.get('update_installer_url'),
+                info.get('update_installer_name') or 'LocalAgentAIStation-Update-x64.exe',
+                info.get('update_installer_size', 0),
+            )
+        return (
+            info.get('installer_url'),
+            info.get('installer_name') or 'LocalAgentAIStation-Setup-x64.exe',
+            info.get('installer_size', 0),
+        )
+
     def check_updates(self, background=True, callback=None):
         def _run():
             self.state = self.STATE_CHECKING
@@ -189,9 +221,9 @@ class UpdateManager:
             if res.get('Success') and res.get('Release'):
                 self.release_info = res['Release']
                 cache_dir = Path(tempfile.gettempdir()) / 'LAAS_Update'
-                name = self.release_info.get('installer_name')
+                _url, name, size = self.select_download_asset(self.release_info)
                 existing = (cache_dir / name) if name else None
-                if existing and existing.is_file() and existing.stat().st_size == self.release_info.get('installer_size', 0):
+                if existing and existing.is_file() and existing.stat().st_size == size:
                     self.installer_path = existing
                     self.state = self.STATE_READY
                 else:
@@ -221,7 +253,7 @@ class UpdateManager:
     def start_download(self):
         if self.state == self.STATE_DOWNLOADING or not self.release_info:
             return
-        url = self.release_info.get('installer_url')
+        url, name, total_expected = self.select_download_asset(self.release_info)
         if not url:
             self.error_message = tr('В релизе нет установочного файла Windows.')
             self.state = self.STATE_ERROR
@@ -232,7 +264,7 @@ class UpdateManager:
         self.state = self.STATE_DOWNLOADING
         self.progress = 0.0
         self.downloaded_bytes = 0
-        self.total_bytes = self.release_info.get('installer_size', 0)
+        self.total_bytes = total_expected
         self.error_message = None
         self._notify()
 
@@ -240,7 +272,6 @@ class UpdateManager:
             try:
                 dest_dir = Path(tempfile.gettempdir()) / 'LAAS_Update'
                 dest_dir.mkdir(parents=True, exist_ok=True)
-                name = self.release_info.get('installer_name') or 'LocalAgentAIStation-Setup-x64.exe'
                 target_file = dest_dir / name
                 part_file = dest_dir / (name + '.part')
 

@@ -80,5 +80,8 @@
   "ZIP-архивы": "ZIP archives",
   "Нажмите на ссылку: {url}": "Click the link: {url}",
   "не установлен": "not installed",
-  "Проверка обновлений Station": "Checking Station updates"
+  "Проверка обновлений Station": "Checking Station updates",
+  "Движок (llama.cpp, llama-swap и seppia)": "Engine (llama.cpp, llama-swap, and seppia)",
+  "Движок обновлён ({path}). Перезапустите сервер моделей.": "Engine updated ({path}). Restart the model server.",
+  "Страница seppia ↗": "seppia page ↗"
 }

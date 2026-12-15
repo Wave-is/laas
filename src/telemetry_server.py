@@ -5,6 +5,7 @@ and JSON (:9273/api/telemetry).
 Enables any Windows machine running LAAS to act as a native cluster node.
 Zero external dependencies (uses standard library + psutil).
 """
+import hmac
 import http.server
 import json
 import logging
@@ -32,6 +33,36 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 class TelemetryHandler(http.server.BaseHTTPRequestHandler):
     server_version = "LAASTelemetry/1.0"
 
+    def _send_json(self, status_code, payload):
+        body = json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+        data = body.encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _check_control_auth(self):
+        if config.get("remote_control_enabled") is not True:
+            return False, 403, "Remote control API is disabled"
+        ref = (config.get("remote_control_token_ref") or "").strip()
+        if not ref:
+            return False, 403, "Remote control token is not configured"
+        try:
+            from .secrets_store import secret_store
+            expected = (secret_store.get(ref) or "").strip()
+        except Exception:
+            expected = ""
+        if not expected:
+            return False, 403, "Remote control token is missing"
+        auth = self.headers.get("Authorization", "")
+        if not auth.startswith("Bearer "):
+            return False, 401, "Unauthorized"
+        provided = auth[7:].strip()
+        if not hmac.compare_digest(provided, expected):
+            return False, 401, "Unauthorized"
+        return True, 200, ""
+
     def do_GET(self):
         path = self.path.split("?")[0].rstrip("/")
         if path == "" or path == "/":
@@ -43,8 +74,79 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             self.send_json_telemetry()
         elif path == "/health":
             self.send_health()
+        elif path == "/api/control/status":
+            ok, code, msg = self._check_control_auth()
+            if not ok:
+                self._send_json(code, {"Success": False, "Message": msg})
+                return
+            try:
+                from .process_manager import pm
+                from .profile_storage import profile_storage
+                from .gpu_modes import gpu_mode_manager
+                info = pm.active_backend_info()
+                models = [
+                    {"id": m.id, "name": m.name, "provider_type": m.provider_type}
+                    for m in profile_storage.model_profiles.values()
+                    if m.id != "none" and m.status != "disabled"
+                ]
+                self._send_json(200, {
+                    "Success": True,
+                    "engine": info.get("engine"),
+                    "online": info.get("online"),
+                    "running_models": info.get("running_models") or [],
+                    "active_model": config.get("active_model_profile", "none"),
+                    "models": models,
+                    "gpu_status": gpu_mode_manager.gpu_status(),
+                })
+            except Exception as exc:
+                self._send_json(500, {"Success": False, "Message": str(exc)})
         else:
             self.send_error(404, "Not Found")
+
+    def do_POST(self):
+        path = self.path.split("?")[0].rstrip("/")
+        ok, code, msg = self._check_control_auth()
+        if not ok:
+            self._send_json(code, {"Success": False, "Message": msg})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._send_json(400, {"Success": False, "Message": "Invalid Content-Length"})
+            return
+        if length < 0 or length > 16384:
+            self._send_json(413, {"Success": False, "Message": "Payload too large"})
+            return
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+            if not isinstance(body, dict):
+                raise ValueError("Expected JSON object")
+        except Exception as exc:
+            self._send_json(400, {"Success": False, "Message": str(exc)})
+            return
+        try:
+            from .gpu_modes import gpu_mode_manager
+            if path == "/api/control/model/load":
+                profile_id = str(body.get("profile_id") or "").strip()
+                if not profile_id:
+                    self._send_json(400, {"Success": False, "Message": "profile_id is required"})
+                    return
+                res = gpu_mode_manager.apply_model_profile_only(profile_id)
+                self._send_json(200 if res.get("Success") else 400, res)
+            elif path == "/api/control/model/unload":
+                res = gpu_mode_manager.apply_model_profile_only("none")
+                self._send_json(200 if res.get("Success") else 400, res)
+            elif path == "/api/control/backend/start":
+                res = gpu_mode_manager.start_backend()
+                self._send_json(200 if res.get("Success") else 400, res)
+            elif path == "/api/control/backend/stop":
+                res = gpu_mode_manager.stop_backend()
+                self._send_json(200 if res.get("Success") else 400, res)
+            else:
+                self._send_json(404, {"Success": False, "Message": "Not Found"})
+        except Exception as exc:
+            self._send_json(500, {"Success": False, "Message": str(exc)})
 
     def send_prometheus_metrics(self):
         try:
@@ -108,29 +210,53 @@ class TelemetryServer:
         mem = psutil.virtual_memory()
         cpu_avg = round(sum(cpu_cores) / len(cpu_cores), 1) if cpu_cores else 0.0
 
-        # 2. GPU via nvidia-smi
+        # 2. GPU via in-process NVML / hardware cache (fallback to nvidia-smi only if needed)
         gpus = []
         try:
-            cmd = ["nvidia-smi", "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw", "--format=csv,noheader,nounits"]
-            cflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=2.0, creationflags=cflags)
-            if res.returncode == 0:
-                for line in res.stdout.strip().splitlines():
-                    parts = [p.strip() for p in line.split(",")]
-                    if len(parts) >= 7:
-                        gpus.append({
-                            "index": int(parts[0]) if parts[0].isdigit() else 0,
-                            "name": parts[1],
-                            "util_percent": float(parts[2]),
-                            "vram_used_mb": float(parts[3]),
-                            "vram_total_mb": float(parts[4]),
-                            "vram_used_gb": round(float(parts[3]) / 1024.0, 2),
-                            "vram_total_gb": round(float(parts[4]) / 1024.0, 2),
-                            "temp_c": float(parts[5]),
-                            "power_w": float(parts[6])
-                        })
+            from .hardware import hardware
+            from .gpu_details import gpu_details
+            gpu_details.refresh()
+            for row in hardware.query_all_gpus():
+                if row.get("vendor") != "NVIDIA":
+                    continue
+                extra = gpu_details.get(row.get("uuid", ""))
+                vram_used = row.get("vram_used_mib") or 0
+                vram_total = row.get("vram_total_mib") or 0
+                gpus.append({
+                    "index": int(row.get("index", 0)),
+                    "name": row.get("name", "NVIDIA GPU"),
+                    "util_percent": float(row.get("load_percent") or 0.0),
+                    "vram_used_mb": float(vram_used),
+                    "vram_total_mb": float(vram_total),
+                    "vram_used_gb": round(float(vram_used) / 1024.0, 2),
+                    "vram_total_gb": round(float(vram_total) / 1024.0, 2),
+                    "temp_c": float(row.get("temp_c") or 0.0),
+                    "power_w": float(extra.get("power.draw") or 0.0),
+                })
         except Exception as e:
-            log.debug("nvidia-smi poll error: %s", e)
+            log.debug("NVML hardware poll error: %s", e)
+        if not gpus:
+            try:
+                cmd = ["nvidia-smi", "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw", "--format=csv,noheader,nounits"]
+                cflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=2.0, creationflags=cflags)
+                if res.returncode == 0:
+                    for line in res.stdout.strip().splitlines():
+                        parts = [p.strip() for p in line.split(",")]
+                        if len(parts) >= 7:
+                            gpus.append({
+                                "index": int(parts[0]) if parts[0].isdigit() else 0,
+                                "name": parts[1],
+                                "util_percent": float(parts[2]),
+                                "vram_used_mb": float(parts[3]),
+                                "vram_total_mb": float(parts[4]),
+                                "vram_used_gb": round(float(parts[3]) / 1024.0, 2),
+                                "vram_total_gb": round(float(parts[4]) / 1024.0, 2),
+                                "temp_c": float(parts[5]),
+                                "power_w": float(parts[6])
+                            })
+            except Exception as e:
+                log.debug("nvidia-smi poll error: %s", e)
 
         snapshot = {
             "timestamp": now,

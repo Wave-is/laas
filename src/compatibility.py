@@ -188,3 +188,151 @@ class CompatibilityEvaluator:
         return candidates
 
 compatibility_evaluator = CompatibilityEvaluator()
+
+
+def recommend_model_params(weights_path, topology, engine='llama_cpp', mmproj_path=None,
+                           gpu_profile=None, info=None, weights_bytes=None):
+    """Recommend context, KV quant, GPU layers, or seppia settings from hardware VRAM and GGUF metadata."""
+    import psutil
+    from . import gguf
+
+    resolved_weights = resolve_model_file(weights_path) if weights_path else ''
+    if info is None and resolved_weights and Path(resolved_weights).is_file():
+        try:
+            info = gguf.read_gguf_cached(resolved_weights)
+        except Exception:
+            info = None
+    if weights_bytes is None and resolved_weights and Path(resolved_weights).is_file():
+        try:
+            weights_bytes = gguf.weights_size(resolved_weights)
+        except Exception:
+            weights_bytes = 0
+    weights_bytes = int(weights_bytes or 0)
+    mmproj_bytes = 0
+    resolved_mm = resolve_model_file(mmproj_path) if mmproj_path else ''
+    if resolved_mm and Path(resolved_mm).is_file():
+        try:
+            mmproj_bytes = Path(resolved_mm).stat().st_size
+        except OSError:
+            mmproj_bytes = 0
+
+    devices = [d for d in (getattr(topology, 'devices', None) or []) if d.vendor == 'NVIDIA']
+    if not devices:
+        devices = list(getattr(topology, 'devices', None) or [])
+    if gpu_profile and getattr(gpu_profile, 'excluded_devices', None):
+        excluded = {u.lower() for u in gpu_profile.excluded_devices}
+        devices = [d for d in devices if d.uuid.lower() not in excluded]
+
+    trained = int(getattr(info, 'context_length', None) or 32768)
+    block_count = int(getattr(info, 'block_count', None) or 40)
+    total_vram = sum(d.vram_total_mib or 0 for d in devices)
+    free_vram = sum((d.vram_free_mib if d.vram_free_mib is not None else (d.vram_total_mib or 0)) for d in devices)
+    warnings = []
+
+    if engine == 'seppia':
+        ram_gib = psutil.virtual_memory().total / (1024 ** 3)
+        weights_gib = weights_bytes / (1024 ** 3) if weights_bytes else 0.0
+        embed_host = (total_vram <= 24576) or (weights_bytes > max(0, (total_vram - 2048)) * 1048576)
+        ctx_target = min(trained, 131072) if trained >= 32768 else trained
+        if not devices:
+            warnings.append(tr('NVIDIA GPU не обнаружена: запуск seppia не рекомендуется без CUDA.'))
+        if weights_gib > ram_gib * 0.85 and embed_host:
+            warnings.append(tr('Внимание: размер модели ({weights:.1f} GiB) близок к общему объёму RAM ({ram:.1f} GiB).',
+                               weights=weights_gib, ram=ram_gib))
+        return {
+            'engine': 'seppia',
+            'context': ctx_target,
+            'kv_type': 'q8_0',
+            'gpu_layers': 999,
+            'seppia_ctx_auto': True,
+            'seppia_vram_budget': 'auto',
+            'seppia_kv_quant': 'seal2',
+            'seppia_embed_host': embed_host,
+            'verdict': gguf.FITS if devices else gguf.NO_FIT,
+            'summary': tr('seppia: ctx=auto ({ctx}), VRAM=auto, KV=seal2, embed-host={host}',
+                          ctx=ctx_target, host='on' if embed_host else 'off'),
+            'warnings': warnings,
+        }
+
+    if not devices or total_vram <= 0:
+        ctx_target = min(trained, 16384)
+        warnings.append(tr('Подходящих GPU не найдено: рекомендуется CPU/offload режим с ограниченным контекстом.'))
+        return {
+            'engine': 'llama_cpp',
+            'context': ctx_target,
+            'kv_type': 'q8_0',
+            'gpu_layers': 0,
+            'seppia_ctx_auto': False,
+            'seppia_vram_budget': 'auto',
+            'seppia_kv_quant': 'seal2',
+            'seppia_embed_host': False,
+            'verdict': gguf.NO_FIT,
+            'summary': tr('CPU режим: контекст {ctx}, KV={kv}, слои GPU=0', ctx=ctx_target, kv='q8_0'),
+            'warnings': warnings,
+        }
+
+    candidates_ctx = []
+    for c in (131072, 65536, 32768, 16384, 8192, 4096):
+        val = min(c, trained) if trained >= 4096 else c
+        if val not in candidates_ctx:
+            candidates_ctx.append(val)
+    if not candidates_ctx:
+        candidates_ctx = [16384, 8192, 4096]
+
+    best = None
+    for verdict_target in (gguf.FITS, gguf.TIGHT):
+        for ctx in candidates_ctx:
+            for kv in ('f16', 'q8_0', 'q4_0'):
+                est = gguf.estimate_vram(weights_bytes, info, ctx, kv, mmproj_bytes, gpu_count=len(devices))
+                fit = gguf.fit_verdict(est, devices)
+                if fit.verdict == verdict_target:
+                    best = (ctx, kv, est, fit)
+                    break
+            if best:
+                break
+        if best:
+            break
+
+    if best:
+        ctx, kv, est, fit = best
+        if fit.verdict == gguf.TIGHT:
+            warnings.append(tr('VRAM заполнится впритык ({need} GiB / {total} GiB): закройте тяжёлые графические программы.',
+                               need=gguf.gib(fit.need_mib), total=gguf.gib(fit.total_mib)))
+        if kv == 'q4_0':
+            warnings.append(tr('Для экономии VRAM выбран KV-кэш q4_0 — возможно небольшое снижение точности на длинном контексте.'))
+        return {
+            'engine': 'llama_cpp',
+            'context': ctx,
+            'kv_type': kv,
+            'gpu_layers': 999,
+            'seppia_ctx_auto': False,
+            'seppia_vram_budget': 'auto',
+            'seppia_kv_quant': 'seal2',
+            'seppia_embed_host': False,
+            'verdict': fit.verdict,
+            'summary': tr('Рекомендуется: контекст {ctx}, KV={kv}, все слои на GPU ({need} GiB / {total} GiB VRAM)',
+                          ctx=ctx, kv=kv, need=gguf.gib(fit.need_mib), total=gguf.gib(fit.total_mib)),
+            'warnings': warnings,
+        }
+
+    ctx, kv = min(8192, trained), 'q4_0'
+    est = gguf.estimate_vram(weights_bytes, info, ctx, kv, mmproj_bytes, gpu_count=len(devices))
+    usable_mib = max(0, (free_vram or total_vram) - est.overhead_mib - (est.kv_mib or 512))
+    weight_mib = max(1, est.weights_mib)
+    ratio = max(0.0, min(0.95, usable_mib / weight_mib))
+    ngl = max(0, min(block_count, int(round(block_count * ratio))))
+    warnings.append(tr('Модель не помещается целиком в VRAM ({need} GiB > {total} GiB): часть слоёв уйдёт в RAM ({ngl}/{total_layers} слоёв на GPU), скорость снизится.',
+                       need=gguf.gib(est.total_mib), total=gguf.gib(total_vram), ngl=ngl, total_layers=block_count))
+    return {
+        'engine': 'llama_cpp',
+        'context': ctx,
+        'kv_type': kv,
+        'gpu_layers': ngl,
+        'seppia_ctx_auto': False,
+        'seppia_vram_budget': 'auto',
+        'seppia_kv_quant': 'seal2',
+        'seppia_embed_host': False,
+        'verdict': gguf.NO_FIT,
+        'summary': tr('Частичная выгрузка: контекст {ctx}, KV={kv}, GPU слоёв={ngl}', ctx=ctx, kv=kv, ngl=ngl),
+        'warnings': warnings,
+    }
