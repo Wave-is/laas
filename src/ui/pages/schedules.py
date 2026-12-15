@@ -89,7 +89,10 @@ class SchedulesPage:
             elif action == 'stop_backend':
                 self._notify_watchdog_stop()
                 return gpu_mode_manager.stop_backend()
-        self.worker(task, label=tr('Задача по расписанию'))
+        if hasattr(self, 'call_in_ui'):
+            self.call_in_ui(lambda: self.worker(task, label=tr('Задача по расписанию')))
+        else:
+            self.worker(task, label=tr('Задача по расписанию'))
 
     def _save_idle_unload_settings(self):
         label = self.idle_timeout_combo.get()

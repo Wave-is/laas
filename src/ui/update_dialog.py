@@ -1,5 +1,6 @@
 """OTA Update Dialog for Local Agent AI Station."""
 import logging
+import queue
 import webbrowser
 from pathlib import Path
 import tkinter as tk
@@ -78,17 +79,43 @@ class UpdateDialog(ctk.CTkToplevel):
         self.btn_action.pack(side='right')
 
         self._subscribed = True
+        self._event_queue = queue.Queue()
+        self._poll_job = None
         update_manager.subscribe(self._on_update_event)
 
         self._render(update_manager.state, update_manager.get_status_dict())
+        if not hasattr(self.parent, 'call_in_ui'):
+            self._poll_job = self.after(100, self._drain_local_queue)
         self.grab_set()
 
     def _set_icon(self):
         apply_window_icon(self)
 
+    def _drain_local_queue(self):
+        try:
+            if not self.winfo_exists():
+                return
+            latest = None
+            while True:
+                try:
+                    latest = self._event_queue.get_nowait()
+                except queue.Empty:
+                    break
+            if latest is not None:
+                self._render(*latest)
+            self._poll_job = self.after(100, self._drain_local_queue)
+        except Exception:
+            pass
+
     def _on_update_event(self, state, data):
         try:
-            self.after(0, self._render, state, data)
+            if hasattr(self.parent, 'call_in_ui'):
+                def _apply(s=state, d=data):
+                    if self.winfo_exists():
+                        self._render(s, d)
+                self.parent.call_in_ui(_apply)
+            else:
+                self._event_queue.put_nowait((state, data))
         except Exception:
             pass
 
@@ -163,6 +190,12 @@ class UpdateDialog(ctk.CTkToplevel):
         webbrowser.open(url)
 
     def _on_close(self):
+        if getattr(self, '_poll_job', None):
+            try:
+                self.after_cancel(self._poll_job)
+            except Exception:
+                pass
+            self._poll_job = None
         if self._subscribed:
             update_manager.unsubscribe(self._on_update_event)
             self._subscribed = False

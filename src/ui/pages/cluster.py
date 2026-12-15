@@ -644,19 +644,26 @@ class ClusterPage:
 
     def _test_node_in_dialog(self, node_data, label_widget):
         res = self.cluster_manager.test_node(node_data)
-        if res.get('status') == 'online':
-            g_count = len(res.get('gpus', []))
-            lat = res.get('latency_ms', 0)
-            label_widget.configure(
-                text=tr('✓ Успешно подключено ({lat} ms, {g_count} GPU обнаружено)', lat=lat, g_count=g_count),
-                text_color='#56d6b1'
-            )
+        def _apply():
+            if not label_widget.winfo_exists():
+                return
+            if res.get('status') == 'online':
+                g_count = len(res.get('gpus', []))
+                lat = res.get('latency_ms', 0)
+                label_widget.configure(
+                    text=tr('✓ Успешно подключено ({lat} ms, {g_count} GPU обнаружено)', lat=lat, g_count=g_count),
+                    text_color='#56d6b1'
+                )
+            else:
+                err = res.get('error', tr('Таймаут или ошибка сети'))
+                label_widget.configure(
+                    text=f"✗ {tr('Ошибка')}: {err[:50]}",
+                    text_color='#f8ad88'
+                )
+        if hasattr(self, 'call_in_ui'):
+            self.call_in_ui(_apply)
         else:
-            err = res.get('error', tr('Таймаут или ошибка сети'))
-            label_widget.configure(
-                text=f"✗ {tr('Ошибка')}: {err[:50]}",
-                text_color='#f8ad88'
-            )
+            _apply()
 
     def _confirm_remove_cluster_node(self, node_id):
         if messagebox.askyesno(tr('Удаление узла'), tr('Удалить этот узел из мониторинга кластера?')):

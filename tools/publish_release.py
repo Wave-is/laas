@@ -60,17 +60,17 @@ def main():
         'name': f'Local Agent AI Station {VERSION}',
         'body': (
             '### English\n'
-            '- Fixed 3-second UI button twitching/flickering on Dashboard (`llama.cpp | seppia` engine switcher and action buttons) '
-            'by replacing `CTkSegmentedButton` with a fixed-width, state-cached `EngineSwitch` and short-circuiting unchanged `configure(state=...)` calls.\n'
-            '- Includes 1-click `llama.cpp` ↔ `seppia` switching, OTA `_internal`/Tcl upgrade fix, and the full autonomous engine bundle (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`, CUDA DLLs).\n\n'
+            '- Added immediate display power-off (**Turn off display**) to the system tray menu and quick actions menu via non-blocking Win32 `PostMessageW` (`SC_MONITORPOWER`) with a short anti-wake delay; works even while Station is busy.\n'
+            '- Fixed UI/command freezes and unresponsiveness on weak or heavily loaded PCs: offloaded tray icon rendering and Win32 `Shell_NotifyIconW` calls to a coalescing background worker with font & render caching, throttled OTA download progress events and eliminated cross-thread Tkinter calls, prevented hidden modal error dialogs when minimized to tray, moved blocking subprocess/HTTP/process-scan calls off the UI thread, filtered OS process scanning to desktop frontend names, cached `services.yaml` and made HTTP probes lock-free, and added UI stall diagnostics.\n'
+            '- Includes the full autonomous engine bundle (`llama.cpp`, `llama-swap`, `seppia`, CUDA runtime DLLs).\n\n'
             '### Русский\n'
-            '- Устранено передёргивание/мерцание кнопок на Dashboard (`llama.cpp | seppia` и кнопок управления) каждые 3 секунды: '
-            'сегментированный переключатель заменён на фиксированный `EngineSwitch` с кэшем состояния, а холостые `configure(state=...)` у `StationButton` и `AgentControls` отсекаются без перерисовки.\n'
-            '- Включает переключение `llama.cpp` ↔ `seppia` в 1 клик, исправление OTA-обновления (`_internal`/Tcl) и полный автономный набор движков (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`, CUDA DLL).\n\n'
+            '- В меню трея и «Меню действий» добавлен пункт **«Погасить экран»** — принудительное выключение дисплея без ожидания таймера через неблокирующий Win32 `PostMessageW` (`SC_MONITORPOWER`) с короткой паузой против мгновенного пробуждения; работает даже во время занятости Station (`busy`).\n'
+            '- Устранены причины зависания интерфейса и команд на слабых и нагруженных ПК: рендеринг трея и Win32-вызовы `Shell_NotifyIconW` вынесены в коалесцирующий фоновый поток с кэшированием шрифтов и рендера, дросселированы события прогресса OTA и убраны кросс-поточные вызовы Tkinter/CTk, исключены скрытые модальные окна ошибок в трее, блокирующие подпроцессы/HTTP/сканы процессов убраны из UI-потока, скан процессов ОС фильтруется только по desktop-агентам, `services.yaml` кэшируется без удержания блокировки на время HTTP-проб, добавлена диагностика подвисаний цикла событий.\n'
+            '- Включает полный автономный комплект движков (`llama.cpp`, `llama-swap`, `seppia`, CUDA runtime DLL).\n\n'
             '### Українська\n'
-            '- Усунено смикання/мерехтіння кнопок на Dashboard (`llama.cpp | seppia` та кнопок керування) кожні 3 секунди: '
-            'сегментований перемикач замінено на фіксований `EngineSwitch` із кешем стану, а холості `configure(state=...)` у `StationButton` та `AgentControls` відсікаються без перемальовування.\n'
-            '- Містить перемикання `llama.cpp` ↔ `seppia` в 1 клік, виправлення OTA-оновлення (`_internal`/Tcl) і повний автономний набір рушіїв (`llama.cpp`, `llama-swap`, `seppia v0.5.0-empatra.1`, CUDA DLL).'
+            '- До меню трею та «Меню дій» додано пункт **«Вимкнути екран»** — примусове вимкнення дисплея без очікування таймера через неблокувальний Win32 `PostMessageW` (`SC_MONITORPOWER`) з короткою паузою проти миттєвого пробудження; працює навіть під час зайнятості Station.\n'
+            '- Усунено причини зависання інтерфейсу та команд на слабких і навантажених ПК: рендеринг трею та Win32-виклики `Shell_NotifyIconW` винесено у фоновий потік із кешуванням шрифтів і рендера, дросельовано події прогресу OTA та прибрано крос-потокові виклики Tkinter/CTk, виключено приховані модальні вікна помилок у треї, блокувальні підпроцеси/HTTP/скани процесів прибрано з UI-потоку, скан процесів ОС фільтрується лише за desktop-агентами, `services.yaml` кешується без утримання блокування під час HTTP-проб, додано діагностику затримок циклу подій.\n'
+            '- Містить повний автономний комплект рушіїв (`llama.cpp`, `llama-swap`, `seppia`, CUDA runtime DLL).'
         ),
         'draft': False,
         'prerelease': False,

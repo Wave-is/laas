@@ -518,14 +518,21 @@ class MetricsSampler:
 
     def sample(self, topology, backend_info, now=None):
         now = self.clock() if now is None else now
-        online = bool((backend_info or {}).get('online'))
+        info = backend_info or {}
+        online = bool(info.get('online'))
+        engine_name = info.get('engine')
         base = self._url().rstrip('/')
         swap_samples = []
-        if online:
+        if online and engine_name != 'seppia':
             text = self._get_text(base + '/metrics')
             swap_samples = parse_prometheus(text) if text else []
         gpus = self.collect_gpus(topology, swap_samples)
-        server = self.collect_server(base, online, swap_samples, now)
+        if engine_name == 'seppia':
+            self.previous.pop('server', None)
+            live = info.get('live_metrics') or {}
+            server = {'online': online, 'in_flight': None, 'requests': None, 'tokens_per_s': live.get('tok_s')}
+        else:
+            server = self.collect_server(base, online, swap_samples, now)
         self.store.add_sample(now, gpus, server)
         self.latest = {'ts': now, 'gpus': gpus, 'server': server}
         if self.last_maintenance is None or now - self.last_maintenance >= MAINTENANCE_INTERVAL:

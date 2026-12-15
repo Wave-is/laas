@@ -1,5 +1,23 @@
 # Work log
 
+## 2026-12-15 — Выключение экрана из трея («Погасить экран») и устранение зависаний UI
+
+1. **Принудительное выключение экрана (`src/display_power.py`, `src/ui/tray_controls.py`, `src/ui/control_center.py`, `locales/`)**:
+   - Реализован модуль `src/display_power.py` (`turn_off_display_now`, `schedule_display_off`): отправка `PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, MONITOR_OFF)` с задержкой 450 мс в отдельном daemon-потоке (без `SendMessageW`, чтобы не зависать на подвисших сторонних окнах Windows, и без мгновенного пробуждения при отпускании кнопки мыши).
+   - Пункт «Погасить экран» добавлен в меню трея (`_tray_menu()`) и автоматически доступен в «Меню действий» (`_show_quick_menu()`); работает даже при `self.busy == True`.
+   - Добавлены переводы в `locales/en/tray_gpu.json` и `locales/uk/tray_gpu.json`.
+
+2. **Устранение причин зависания UI и команд на слабых/нагруженных ПК**:
+   - **Трей и Win32 I/O вне UI-потока (`src/ui/tray_controls.py`, `src/tray_renderer.py`, `src/ui/gpu_confirmation.py`)**: добавлен фоновый коалесцирующий воркер `_tray_worker_loop` и дедупликация по `render_key`/`tooltip`, кэширование шрифтов (`_load_font` с `lru_cache`), блокировка `_win32_lock` + флаг `_menu_open` и `WM_NULL` после `TrackPopupMenuEx` в `StationTrayIcon`, асинхронная остановка старых иконок и неблокирующие уведомления (`_tray_notify_async`), защита `tray_style_choice` в `_dispatch_tray`.
+   - **Убраны кросс-поточные вызовы Tkinter и дросселирован OTA-прогресс (`src/app_updates.py`, `src/ui/control_center.py`, `src/ui/pages/maintenance.py`, `src/ui/update_dialog.py`, `src/ui/pages/schedules.py`, `src/ui/pages/cluster.py`)**: прогресс скачивания OTA ограничен до ≤1 уведомления в 0.25 с; `_on_app_update_event`, `_on_station_update_event`, `UpdateDialog._on_update_event`, `SchedulesPage._execute_schedule_action` и `ClusterPage._test_node_in_dialog` переведены на потокобезопасный `call_in_ui` / очередь диалога вместо `.after(0, ...)` или прямого вызова `.configure`/`.worker` из фоновых потоков.
+   - **Защита цикла событий и перенос блокирующих вызовов (`main.pyw`, `src/ui/control_center.py`, `src/ui/pages/models.py`, `src/ui/startup_controls.py`, `src/ui/agent_controls.py`, `src/ui/pages/logs.py`)**: `report_callback_exception` не открывает модальный `messagebox` при `state() == 'withdrawn'`; `_drain_events` ограничивает пакет по времени (40 мс / до 16 событий) и обновляет `_ui_heartbeat` с дампом стеков потоков в `_poll` при простое >15 с; перерисовки в `_update_dashboard`/`_update_server_card` кэшируются; `_preview_tray_preferences()` вызывается только на видимой странице `settings`; `_refresh_helper_status`, `WindowsStartup.status()`, `_configure_agent`, `_sync_models`, `_open_server_log` и `_launch_frontend` больше не блокируют UI-поток подпроцессами/HTTP/полным сканом процессов.
+   - **Снижение фоновой нагрузки (`src/controller.py`, `src/shared_services.py`, `src/metrics_history.py`)**: `running_executables(target_names=...)` вызывает `exe()` только для совпавших по имени процессов; `SharedServices.profiles()` кэширует `services.yaml` по `(mtime_ns, size)` и отпускает `self._lock` на время HTTP `_probe()`; `MetricsSampler.sample()` не опрашивает `llama-swap` при активном `seppia`.
+
+3. **Проверка**:
+   - Добавлен набор регрессионных тестов `tests/test_display_power_and_responsiveness.py` (9 тестов).
+   - Полный прогон `python -m pytest -q`: `326 passed in 69.54s` (включая `tests/test_i18n.py`).
+   - `python main.pyw --doctor --output ...`: exit `0`.
+
 ## 2026-12-11 — Устранение передёргивания кнопок на Dashboard (`v0.2.0-beta.37`)
 
 1. **Причина и исправление (`src/ui/control_center.py`, `src/ui/agent_controls.py`)**:

@@ -84,38 +84,49 @@ class ModelsPage:
         self.set_text(self.models_text, '\n'.join(lines) or tr('Добавьте модель через «Редактировать профили» и укажите путь к файлу весов.'))
 
     def _sync_models(self):
-        previews = []
-        errors = []
-        for id, adapter in self.controller.adapters.items():
-            try:
-                model = gpu_mode_manager.get_active_model_profile()
-                if not model or model.id == 'none':
-                    raise ValueError(tr('Сначала загрузите модель: после синхронизации агент проверяется тестовым запросом к ней.'))
-                preview = self.controller.preview_sync(id, model)
-                previews.append((id, preview))
-            except Exception as exc:
-                errors.append(id + ': ' + str(exc))
-        if not previews:
-            messagebox.showinfo(APP_NAME, '\n'.join(errors) or tr('Нет доступных агентов'), parent=self)
+        model = gpu_mode_manager.get_active_model_profile()
+        if not model or model.id == 'none':
+            messagebox.showinfo(APP_NAME, tr('Сначала загрузите модель: после синхронизации агент проверяется тестовым запросом к ней.'), parent=self)
             return
-        states = {'IN SYNC': tr('уже совпадает'), 'OUT OF SYNC': tr('требуется обновление'), 'CUSTOM MODIFIED': tr('файл изменён вручную — проверьте разницу')}
-        content = '\n\n'.join(self.controller.adapters[id].manifest.get('name', id) + ' — ' + states.get(preview.status, preview.status)
-            + '\n' + preview.diff for id, preview in previews)
-        content += '\n\n' + '\n'.join(errors)
-        def apply():
-            results = {}
-            workspace = data_dir() / 'qualification-workspace'
-            workspace.mkdir(parents=True, exist_ok=True)
-            for id, preview in previews:
-                adapter = self.controller.adapters[id]
-                def smoke(adapter=adapter, preview=preview, id=id):
-                    check = adapter.smoke(model, str(workspace), configuration_path=preview.path)
-                    if not check.ok:
-                        raise RuntimeError(check.message + ': ' + str(check.data))
-                    return True
-                results[id] = apply_preview(preview, accept_custom=True, smoke=smoke)
-            return {'Success': True, 'Message': tr('Профили синхронизированы и проверены запросом к модели.'), 'Details': results}
-        self.review(tr('Синхронизация моделей с агентами'), content, apply, label=tr('Синхронизация с агентами'))
+
+        def prepare():
+            previews = []
+            errors = []
+            for id, adapter in self.controller.adapters.items():
+                try:
+                    preview = self.controller.preview_sync(id, model)
+                    previews.append((id, preview))
+                except Exception as exc:
+                    errors.append(id + ': ' + str(exc))
+            return {'Success': True, 'previews': previews, 'errors': errors}
+
+        def ready(res):
+            previews = res.get('previews') or []
+            errors = res.get('errors') or []
+            if not previews:
+                messagebox.showinfo(APP_NAME, '\n'.join(errors) or tr('Нет доступных агентов'), parent=self)
+                return
+            states = {'IN SYNC': tr('уже совпадает'), 'OUT OF SYNC': tr('требуется обновление'), 'CUSTOM MODIFIED': tr('файл изменён вручную — проверьте разницу')}
+            content = '\n\n'.join(self.controller.adapters[id].manifest.get('name', id) + ' — ' + states.get(preview.status, preview.status)
+                + '\n' + preview.diff for id, preview in previews)
+            if errors:
+                content += '\n\n' + '\n'.join(errors)
+            def apply():
+                results = {}
+                workspace = data_dir() / 'qualification-workspace'
+                workspace.mkdir(parents=True, exist_ok=True)
+                for id, preview in previews:
+                    adapter = self.controller.adapters[id]
+                    def smoke(adapter=adapter, preview=preview, id=id):
+                        check = adapter.smoke(model, str(workspace), configuration_path=preview.path)
+                        if not check.ok:
+                            raise RuntimeError(check.message + ': ' + str(check.data))
+                        return True
+                    results[id] = apply_preview(preview, accept_custom=True, smoke=smoke)
+                return {'Success': True, 'Message': tr('Профили синхронизированы и проверены запросом к модели.'), 'Details': results}
+            self.review(tr('Синхронизация моделей с агентами'), content, apply, label=tr('Синхронизация с агентами'))
+
+        self.worker(prepare, ready, label=tr('Синхронизация с агентами'))
 
     def _qualify_model(self):
         selected = self.test_model_combo.get()

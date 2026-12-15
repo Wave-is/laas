@@ -137,6 +137,12 @@ def main():
     instance.listen(lambda: app.events.put(('show', None, None)))
     def report_callback_exception(kind, value, tb):
         logging.error('UI action failed', exc_info=(kind, value, tb))
+        try:
+            if app.state() == 'withdrawn':
+                app.notify(str(value)[:300], APP_NAME)
+                return
+        except Exception:
+            pass
         from tkinter import messagebox
         messagebox.showerror(APP_NAME, str(value), parent=app)
     app.report_callback_exception = report_callback_exception

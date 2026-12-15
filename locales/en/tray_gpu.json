@@ -118,5 +118,7 @@
   "Найдено несколько GPU NVIDIA. Укажите --gpu <индекс или UUID>. Доступны: {gpus}": "Multiple NVIDIA GPUs detected. Specify --gpu <index or UUID>. Available: {gpus}",
   "Несколько GPU соответствуют «{gpu}»; укажите индекс или UUID.": "Multiple GPUs match “{gpu}”; specify an index or UUID.",
   "Недопустимый режим GPU: {mode}. Ожидается TCC или WDDM.": "Invalid GPU mode: {mode}. Expected TCC or WDDM.",
-  "Переключение GPU не требуется: целевой режим {mode} уже активен.": "GPU switch not needed: target mode {mode} is already active."
+  "Переключение GPU не требуется: целевой режим {mode} уже активен.": "GPU switch not needed: target mode {mode} is already active.",
+  "Погасить экран": "Turn off display",
+  "Выключение экрана доступно только в Windows.": "Turning off the display is only available on Windows."
 }

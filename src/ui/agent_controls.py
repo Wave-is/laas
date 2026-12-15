@@ -105,7 +105,8 @@ class AgentControls:
 
     def _agent_frontend_done(self, result):
         from .control_center import result_message
-        processes = self.controller.running_executables()
+        names = self.controller.desktop_frontend_names() if hasattr(self.controller, 'desktop_frontend_names') else None
+        processes = self.controller.running_executables(target_names=names) if names is not None else self.controller.running_executables()
         self.frontend_states = {id: self.controller.frontend_status(id, processes) for id in self.controller.frontends}
         self.frontend_running = {id: state['running'] for id, state in self.frontend_states.items()}
         self.runtime_combo.set(config.get('primary_agent_runtime'))

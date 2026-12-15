@@ -141,6 +141,8 @@ class GpuControls:
         self._refresh_tray(rebuild=True)
         # A no-op from the hidden tray needs feedback without opening the dashboard.
         if self.state() == 'withdrawn':
+            if hasattr(self, '_tray_notify_async') and self._tray_notify_async(message, 'LAAS'):
+                return
             if self.tray and self.tray.HAS_NOTIFICATION:
                 try:
                     self.tray.notify(message, 'LAAS')  # Short name: notification titles are narrow.

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -264,6 +265,8 @@ class UpdateManager:
                     total = int(resp.headers.get('Content-Length') or self.total_bytes or 0)
                     self.total_bytes = total
                     downloaded = 0
+                    last_notify = 0.0
+                    last_pct = -1
                     while not self._cancel_flag:
                         chunk = resp.read(131072)
                         if not chunk:
@@ -273,7 +276,12 @@ class UpdateManager:
                         downloaded += len(chunk)
                         self.downloaded_bytes = downloaded
                         self.progress = (downloaded / total) if total > 0 else 0.0
-                        self._notify()
+                        now = time.monotonic()
+                        pct = int(self.progress * 100)
+                        if (now - last_notify >= 0.25) or (pct != last_pct and now - last_notify >= 0.1):
+                            last_notify = now
+                            last_pct = pct
+                            self._notify()
 
                 if self._cancel_flag:
                     if part_file.exists():

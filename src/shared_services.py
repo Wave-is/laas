@@ -21,11 +21,24 @@ class SharedServices:
         self.desired = set()
         self.failures, self.retry_at = {}, {}
         self._health, self._next_probe, self._signatures = {}, {}, {}
+        self._profiles_cache = None
+        self._profiles_stat = None
         self._lock = threading.RLock()
 
     def profiles(self):
-        rows = read_document(self.path, [])
-        return {p['id']: p for p in validate_registry('services.yaml', rows)}
+        with self._lock:
+            try:
+                st = self.path.stat()
+                stat_key = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                stat_key = None
+            if self._profiles_cache is not None and stat_key == self._profiles_stat:
+                return deepcopy(self._profiles_cache)
+            rows = read_document(self.path, [])
+            parsed = {p['id']: p for p in validate_registry('services.yaml', rows)}
+            self._profiles_cache = parsed
+            self._profiles_stat = stat_key
+            return deepcopy(parsed)
 
     def edit_snapshot(self, id=None):
         with self._lock:
@@ -44,6 +57,8 @@ class SharedServices:
             atomic_write(self.path, list(rows.values()), expected_digest=expected_digest)
             self._health.pop(id, None)
             self._next_probe.pop(id, None)
+            self._profiles_cache = None
+            self._profiles_stat = None
             if profile.get('kind') == 'comfyui' and profile.get('url'):
                 try:
                     from .skill_distributor import skill_distributor
@@ -61,6 +76,8 @@ class SharedServices:
             self.desired.discard(id)
             self._health.pop(id, None)
             self._next_probe.pop(id, None)
+            self._profiles_cache = None
+            self._profiles_stat = None
 
     def _probe(self, profile):
         from .service_profiles import http_url
@@ -100,6 +117,7 @@ class SharedServices:
         return result
 
     def status(self, id, force=False):
+        probe_profile = None
         with self._lock:
             p = self.profiles()[id]
             remote = p.get('type', 'local') == 'remote'
@@ -111,8 +129,19 @@ class SharedServices:
                 self._signatures[id] = signature
             monitoring = p.get('monitor_enabled', True)
             if p.get('health_url') and (force or monitoring and time.monotonic() >= self._next_probe.get(id, 0)):
-                self._health[id] = self._probe(p)
+                probe_profile = deepcopy(p)
                 self._next_probe[id] = time.monotonic() + 30
+        if probe_profile is not None:
+            probed = self._probe(probe_profile)
+            with self._lock:
+                expected_sig = (probe_profile.get('health_url'), probe_profile.get('kind'), probe_profile.get('token_reference'))
+                if self._signatures.get(id) == expected_sig:
+                    self._health[id] = probed
+                    self._next_probe[id] = time.monotonic() + 30
+        with self._lock:
+            p = self.profiles().get(id, p)
+            remote = p.get('type', 'local') == 'remote'
+            monitoring = p.get('monitor_enabled', True)
             result = {**process, **deepcopy(self._health.get(id, {'health': 'UNKNOWN'})),
                 'remote': remote, 'monitor_paused': not monitoring}
             if 'message' not in result:

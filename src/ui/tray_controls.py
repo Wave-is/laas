@@ -1,4 +1,5 @@
 """Tray menu and preferences; all actions return to the Tk event queue."""
+from collections import deque
 import logging
 import threading
 import customtkinter as ctk
@@ -104,7 +105,8 @@ class TrayControls:
             Item(tr('Вид значка'), Menu(*[command(label, 'tray_style', key,
                 checked=lambda item, key=key: config.get('tray_style') == key) for key, label in STYLES.items()])),
             command(tr('Настроить показатели трея…'), 'page', 'settings'),
-            command(tr('Папка журналов'), 'logs'), Menu.SEPARATOR,
+            command(tr('Папка журналов'), 'logs'),
+            command(tr('Погасить экран'), 'display_off'), Menu.SEPARATOR,
             command(tr('Выход из Station'), 'quit'))
 
     def _tray_status_text(self):
@@ -161,17 +163,125 @@ class TrayControls:
         nvidia = [d for d in self.topology.devices if d.vendor == 'NVIDIA']
         return len(nvidia) if nvidia else len(self.topology.devices)
 
+    def _tray_worker_state(self):
+        if not hasattr(self, '_tray_lock'):
+            self._tray_lock = threading.Lock()
+            self._tray_wakeup = threading.Event()
+            self._tray_pending_update = None
+            self._tray_pending_notifications = deque(maxlen=8)
+            self._tray_worker_thread = None
+
+    def _ensure_tray_worker(self):
+        self._tray_worker_state()
+        if self._tray_worker_thread and self._tray_worker_thread.is_alive():
+            return
+        self._tray_worker_thread = threading.Thread(
+            target=self._tray_worker_loop, name='laas-tray-worker', daemon=True
+        )
+        self._tray_worker_thread.start()
+
+    def _tray_worker_loop(self):
+        stop_evt = getattr(self, 'stop_event', None)
+        while stop_evt is None or not stop_evt.is_set():
+            self._tray_wakeup.wait(timeout=1.0)
+            self._tray_wakeup.clear()
+            if stop_evt is not None and stop_evt.is_set():
+                break
+            while True:
+                with self._tray_lock:
+                    pending_update = self._tray_pending_update
+                    self._tray_pending_update = None
+                    notif = self._tray_pending_notifications.popleft() if self._tray_pending_notifications else None
+                if pending_update is None and notif is None:
+                    break
+                if pending_update is not None:
+                    rows, is_running, prefs, icon_specs = pending_update
+                    for icon, _index, ch_idx, render_key, tooltip in icon_specs:
+                        if stop_evt is not None and stop_evt.is_set():
+                            break
+                        if getattr(icon, '_menu_open', False):
+                            continue
+                        try:
+                            if getattr(icon, '_last_render_key', None) != render_key:
+                                img = renderer.render(rows, is_running=is_running, settings=prefs, channel_index=ch_idx)
+                                icon.icon = img
+                                icon._last_render_key = render_key
+                            if getattr(icon, '_last_tooltip', None) != tooltip:
+                                icon.title = tooltip
+                                icon._last_tooltip = tooltip
+                        except Exception:
+                            logging.getLogger(__name__).debug('Tray icon update failed', exc_info=True)
+                if notif is not None:
+                    icon, message, title = notif
+                    try:
+                        if icon and getattr(icon, 'HAS_NOTIFICATION', False):
+                            icon.notify(message, title)
+                    except Exception:
+                        logging.getLogger(__name__).exception('Tray notification failed')
+
+    def _stop_tray_icons_async(self, icons):
+        icons = [ic for ic in (icons or ()) if ic is not None]
+        if not icons:
+            return
+        def _stop():
+            for icon in icons:
+                try:
+                    icon.stop()
+                except Exception:
+                    pass
+        threading.Thread(target=_stop, name='laas-tray-stop', daemon=True).start()
+
+    def _tray_notify_async(self, message, title='LAAS'):
+        tray = getattr(self, 'tray', None)
+        if not tray or not getattr(tray, 'HAS_NOTIFICATION', False):
+            return False
+        self._ensure_tray_worker()
+        with self._tray_lock:
+            self._tray_pending_notifications.append((tray, message, title))
+        self._tray_wakeup.set()
+        return True
+
     def _create_tray(self):
         if self.no_tray:
             return
         try:
             import pystray
             class StationTrayIcon(pystray.Icon):
+                def __init__(self, *args, **kwargs):
+                    self._menu_open = False
+                    self._win32_lock = threading.RLock()
+                    self._last_render_key = None
+                    self._last_tooltip = None
+                    super().__init__(*args, **kwargs)
+
+                def _update_icon(self):
+                    with self._win32_lock:
+                        return super()._update_icon()
+
+                def _update_title(self):
+                    with self._win32_lock:
+                        return super()._update_title()
+
+                def _update_menu(self):
+                    with self._win32_lock:
+                        return super()._update_menu()
+
                 def _on_notify(icon, wparam, lparam):
                     # Refresh native descriptors just before opening, never destroy
                     # an HMENU from the telemetry thread while a popup is in use.
                     if lparam == 0x0205:  # WM_RBUTTONUP
-                        icon.menu = icon.pending_menu
+                        icon._menu_open = True
+                        try:
+                            icon.menu = icon.pending_menu
+                            return super()._on_notify(wparam, lparam)
+                        finally:
+                            icon._menu_open = False
+                            try:
+                                import ctypes
+                                if getattr(icon, '_hwnd', None):
+                                    ctypes.windll.user32.PostMessageW(icon._hwnd, 0, 0, 0)
+                            except Exception:
+                                pass
                     return super()._on_notify(wparam, lparam)
             count = 2 if config.get('tray_style') == 'two_icons' and self._gpu_device_count() >= 2 else 1
             self.tray_icons = []
@@ -193,24 +303,58 @@ class TrayControls:
             self.status_label.configure(text=tr('Трей недоступен: {error}', error=str(exc)[:100]))
 
     def _refresh_tray(self, rebuild=False):
-        if not self.tray:
+        if not getattr(self, 'tray', None):
             return
         prefs = self._tray_preferences()
         desired = 2 if prefs['tray_style'] == 'two_icons' and self._gpu_device_count() >= 2 else 1
         if desired != len(self.tray_icons):
-            for icon in self.tray_icons:
-                icon.stop()
+            old_icons = list(self.tray_icons)
+            self.tray_icons = []
+            self.tray = None
+            self._stop_tray_icons_async(old_icons)
             self._create_tray()
             return
         rows = [d.to_dict() for d in self.topology.devices] if self.topology else []
         readings = readouts(rows, prefs)
+        is_running = bool(getattr(self, 'backend_online', False))
+        if rebuild:
+            menu = self._tray_menu()
+            for icon in self.tray_icons:
+                icon.pending_menu = menu
+        icon_specs = []
         for index, icon in enumerate(self.tray_icons):
-            icon.icon = renderer.render(rows, is_running=self.backend_online, settings=prefs,
-                                        channel_index=index if desired == 2 else None)
-            lines = [describe_reading(r, rows) for r in (readings[index:index+1] if desired == 2 else readings)]
-            icon.title = self._tray_tooltip(lines)
-            if rebuild:
-                icon.pending_menu = self._tray_menu()
+            ch_idx = index if desired == 2 else None
+            if prefs.get('tray_style') == 'logo':
+                icon_readings = ()
+            elif ch_idx is not None:
+                icon_readings = tuple(readings[ch_idx:ch_idx + 1])
+            elif prefs.get('tray_style') == 'two_icons':
+                icon_readings = tuple(readings[:1])
+            else:
+                icon_readings = tuple(readings)
+            render_key = (
+                prefs.get('tray_style'),
+                prefs.get('tray_theme'),
+                is_running,
+                ch_idx,
+                tuple(
+                    (
+                        r.get('text_metric'),
+                        r.get('fill_metric'),
+                        r.get('color'),
+                        None if r.get('value') is None else round(r['value']),
+                        None if r.get('fill') is None else round(r['fill']),
+                    )
+                    for r in icon_readings
+                ),
+            )
+            lines = [describe_reading(r, rows) for r in (readings[index:index + 1] if desired == 2 else readings)]
+            tooltip = self._tray_tooltip(lines)
+            icon_specs.append((icon, index, ch_idx, render_key, tooltip))
+        self._ensure_tray_worker()
+        with self._tray_lock:
+            self._tray_pending_update = (rows, is_running, prefs, icon_specs)
+        self._tray_wakeup.set()
 
     def _choice(self, parent, choices, selected, width=180):
         # ProfileCombo can also map non-profile values to translated labels.

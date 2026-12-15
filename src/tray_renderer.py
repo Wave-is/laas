@@ -1,9 +1,18 @@
 """Independent text/fill indicators without inventing missing measurements."""
+import functools
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from .config import config
 from .branding import mark_image
 from .tray_settings import readouts
+
+
+@functools.lru_cache(maxsize=64)
+def _load_font(size: int):
+    try:
+        return ImageFont.truetype(str(Path('C:/Windows/Fonts/segoeuib.ttf')), size)
+    except OSError:
+        return ImageFont.load_default(size=size)
 
 class DynamicTrayRenderer:
     def __init__(self, size=64):
@@ -66,10 +75,7 @@ class DynamicTrayRenderer:
         text = '' if reading['text_metric'] == 'off' else ('—' if reading['value'] is None else str(round(reading['value'])))
         font_size = int(height * .92)
         while True:
-            try:
-                font = ImageFont.truetype(str(Path('C:/Windows/Fonts/segoeuib.ttf')), font_size)
-            except OSError:
-                font = ImageFont.load_default(size=font_size)
+            font = _load_font(font_size)
             bounds = draw.textbbox((0, 0), text, font=font)
             if bounds[2]-bounds[0] <= width*.91 or font_size <= 8:
                 break

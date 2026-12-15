@@ -213,6 +213,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         self.events = queue.Queue()
         self.pending_actions = {}
         self.stop_event = threading.Event()
+        self._ui_heartbeat = time.monotonic()
+        self._last_freeze_dump = 0.0
         self.controller = StationController()
         self.topology = None
         self.tray = None
@@ -309,7 +311,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
 
     def _on_app_update_event(self, state, data):
         try:
-            self.after(0, self._handle_update_state_change, state, data)
+            if not self.stop_event.is_set():
+                self.call_in_ui(lambda s=state, d=data: self._handle_update_state_change(s, d))
         except Exception:
             pass
 
@@ -656,7 +659,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             self.status_label.configure(text=tr('Файл ещё не создан: {path}', path=path), text_color='#f8ad88')
 
     def _open_server_log(self):
-        info = pm.active_backend_info()
+        info = getattr(self, 'backend_info', None) or {}
         log = info.get('log') or supervisor.records.get('service:seppia', {}).get('log') or supervisor.records.get('service:llama-swap', {}).get('log')
         if log and Path(log).is_file():
             os.startfile(log)
@@ -778,17 +781,24 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
 
     def _refresh_helper_status(self):
         from ..services.gpu_mode_client import gpu_service_client
+        if hasattr(self, 'helper_status_label') and self.helper_status_label.winfo_exists():
+            self.helper_status_label.configure(text=tr('Проверка службы…'), text_color=MUTED)
         def check():
             try:
-                return gpu_service_client.is_service_running(), gpu_service_client.is_service_installed()
+                running, installed = gpu_service_client.is_service_running(), gpu_service_client.is_service_installed()
             except Exception:
-                return False, False
-        running, installed = check()
-        self.helper_status_label.configure(
-            text=tr('Служба работает: переключение режимов GPU без запроса прав.') if running else
-                 tr('Служба установлена, но не запущена. Нажмите «Установить или восстановить службу».') if installed else
-                 tr('Служба не установлена. Переключение режимов будет каждый раз запрашивать права администратора.'),
-            text_color=ACCENT if running else '#f8ad88')
+                running, installed = False, False
+            def apply():
+                lbl = getattr(self, 'helper_status_label', None)
+                if lbl is None or not lbl.winfo_exists():
+                    return
+                lbl.configure(
+                    text=tr('Служба работает: переключение режимов GPU без запроса прав.') if running else
+                         tr('Служба установлена, но не запущена. Нажмите «Установить или восстановить службу».') if installed else
+                         tr('Служба не установлена. Переключение режимов будет каждый раз запрашивать права администратора.'),
+                    text_color=ACCENT if running else '#f8ad88')
+            self.call_in_ui(apply)
+        threading.Thread(target=check, name='laas-helper-status', daemon=True).start()
 
     def _browse(self, entry, directory):
         path = filedialog.askdirectory(parent=self) if directory else filedialog.askopenfilename(parent=self)
@@ -957,10 +967,13 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         frontend = self.controller.frontends.get(frontend_id)
         if not frontend:
             return
-        current = self.controller.frontend_status(frontend_id)
-        if current['running']:
-            self._agent_frontend_done({'Success': True, 'Message': (tr('{name} уже запущен из Station', name=frontend['name']) if current['owned'] else
-                tr('{name} уже открыт (запущен не из Station)', name=frontend['name'])) + (f', PID {current["pid"]}' if current['pid'] else '') + '.'})
+        current = self.frontend_states.get(frontend_id)
+        if current is None:
+            key = 'agent:' + frontend['runtime_id'] if frontend.get('type') == 'terminal' else 'frontend:' + frontend_id
+            current = supervisor.status(key)
+        if current.get('running'):
+            self._agent_frontend_done({'Success': True, 'Message': (tr('{name} уже запущен из Station', name=frontend['name']) if current.get('owned') else
+                tr('{name} уже открыт (запущен не из Station)', name=frontend['name'])) + (f', PID {current["pid"]}' if current.get('pid') else '') + '.'})
             return
         folder = None
         if frontend.get('type') in ('terminal', 'vscode'):
@@ -984,21 +997,23 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         if not model or model.id == 'none':
             self.status_label.configure(text=tr('Сначала загрузите модель: после синхронизации агент проверяется тестовым запросом к ней.'), text_color=WARNING)
             return
-        try:
-            preview = self.controller.preview_sync(adapter.id, model)
-        except Exception as exc:
-            messagebox.showerror(APP_NAME, str(exc), parent=self)
-            return
-        if preview.status == 'IN SYNC':
-            self.status_label.configure(text=tr('{agent}: уже синхронизирован', agent=frontend['name']), text_color=ACCENT)
-            return
-        self.deiconify(); self.lift()
-        def apply():
-            apply_preview(preview, accept_custom=True)
-            return {'Success': True, 'Message': tr('{agent}: модели синхронизированы', agent=frontend['name'])}
-        self.review(tr('Подключить модель «{model}» к {agent}', model=model.name, agent=frontend['name']),
-            tr('Файл настроек агента: {path}', path=preview.path) + '\n'
-            + tr('Будут изменены только блоки, которыми управляет Station. Перед записью создаётся резервная копия.') + '\n\n' + preview.diff, apply, self._agent_frontend_done)
+        def ready(result):
+            if not result.get('Success'):
+                messagebox.showerror(APP_NAME, result.get('Message', tr('Ошибка')), parent=self)
+                return
+            preview = result.get('preview')
+            if preview.status == 'IN SYNC':
+                self.status_label.configure(text=tr('{agent}: уже синхронизирован', agent=frontend['name']), text_color=ACCENT)
+                return
+            self.deiconify(); self.lift()
+            def apply():
+                apply_preview(preview, accept_custom=True)
+                return {'Success': True, 'Message': tr('{agent}: модели синхронизированы', agent=frontend['name'])}
+            self.review(tr('Подключить модель «{model}» к {agent}', model=model.name, agent=frontend['name']),
+                tr('Файл настроек агента: {path}', path=preview.path) + '\n'
+                + tr('Будут изменены только блоки, которыми управляет Station. Перед записью создаётся резервная копия.') + '\n\n' + preview.diff, apply, self._agent_frontend_done)
+        self.worker(lambda: {'Success': True, 'preview': self.controller.preview_sync(adapter.id, model)},
+            ready, label=tr('Синхронизация с агентами'))
 
     def edit_document(self, filename):
         path = data_dir() / 'config' / filename
@@ -1237,9 +1252,25 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                             backend_info['loading'] = [r['model'] for r in rows if r.get('state') != 'ready']
                         except Exception:
                             pass
+                last_hb = getattr(self, '_ui_heartbeat', None)
+                now_mono = time.monotonic()
+                if last_hb is not None and now_mono - last_hb > 15.0 and now_mono - getattr(self, '_last_freeze_dump', 0.0) > 300.0:
+                    self._last_freeze_dump = now_mono
+                    try:
+                        import traceback
+                        frames = sys._current_frames()
+                        thread_names = {t.ident: t.name for t in threading.enumerate()}
+                        stacks = [
+                            f'--- Thread {thread_names.get(tid, tid)} ({tid}) ---\n' + ''.join(traceback.format_stack(frame))
+                            for tid, frame in frames.items()
+                        ]
+                        logging.getLogger(__name__).warning('UI event loop stalled for %.1fs:\n%s', now_mono - last_hb, '\n'.join(stacks))
+                    except Exception:
+                        pass
                 # Only enqueue telemetry if the queue is not backed up, reserving space for user clicks
                 if self.events.qsize() < 2:
-                    processes = self.controller.running_executables()
+                    names = self.controller.desktop_frontend_names() if hasattr(self.controller, 'desktop_frontend_names') else None
+                    processes = self.controller.running_executables(target_names=names) if names is not None else self.controller.running_executables()
                     frontend_running = {id: self.controller.frontend_status(id, processes)
                                         for id in list(self.controller.frontends)}
                     sys_metrics = None
@@ -1317,10 +1348,12 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             self.show_page(page_name)
 
     def _drain_events(self):
+        self._ui_heartbeat = time.monotonic()
         latest_telemetry = None
         try:
             processed = 0
-            while processed < 8:
+            deadline = time.monotonic() + 0.04
+            while processed < 16 and (processed == 0 or time.monotonic() < deadline):
                 try:
                     kind, value, callback = self.events.get_nowait()
                 except queue.Empty:
@@ -1330,7 +1363,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                     latest_telemetry = value
                 elif kind == 'result':
                     token, value = value
-                    self.pending_actions.pop(token)
+                    self.pending_actions.pop(token, None)
                     self._update_worker_state()
                     if callback:
                         self.status_label.configure(text=result_message(value)[:400] if value.get('Message') else '',
@@ -1396,7 +1429,6 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         if changed:
             self._update_tray_sources()
             self.tray_signature = signature
-        self._preview_tray_preferences()
         self._refresh_tray(rebuild=changed)
 
         # Skip heavy Canvas/Card/Widget redraws when window is minimized or hidden in tray
@@ -1404,6 +1436,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             return
 
         active = getattr(self, 'current_page_name', 'station')
+        if active == 'settings':
+            self._preview_tray_preferences()
         if active == 'hardware':
             self._update_hardware(top)
         elif active == 'services':
@@ -1422,7 +1456,31 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             combo_msg = tr('Сервер моделей работает ({url}), модель не загружена. Выберите модель и нажмите «Загрузить модель».', url=api_url)
         else:
             combo_msg = tr('Выберите модель и нажмите «Загрузить модель».')
-        self.combination_label.configure(text=combo_msg)
+        self._set_text_cached(self.combination_label, combo_msg)
+
+    @staticmethod
+    def _set_text_cached(widget, text, text_color=None):
+        if getattr(widget, '_laas_last_text', None) == text and (
+            text_color is None or getattr(widget, '_laas_last_color', None) == text_color
+        ):
+            return
+        kwargs = {'text': text}
+        if text_color is not None:
+            kwargs['text_color'] = text_color
+        widget.configure(**kwargs)
+        widget._laas_last_text = text
+        if text_color is not None:
+            widget._laas_last_color = text_color
+
+    @staticmethod
+    def _set_progress_cached(bar, value, progress_color=None):
+        rounded = round(float(value), 3)
+        if progress_color is not None and getattr(bar, '_laas_last_pcolor', None) != progress_color:
+            bar.configure(progress_color=progress_color)
+            bar._laas_last_pcolor = progress_color
+        if getattr(bar, '_laas_last_val', None) != rounded:
+            bar.set(value)
+            bar._laas_last_val = rounded
 
     def _update_server_card(self, info):
         engine_name, sel_profile = self._preferred_engine_and_profile(info)
@@ -1438,15 +1496,17 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             else:
                 srv_text = tr('{engine} · остановлен', engine=engine_name)
                 dot_color = MUTED
-            self.dashboard_server_label.configure(text=srv_text)
-            self.dashboard_server_dot.configure(text_color=dot_color)
+            self._set_text_cached(self.dashboard_server_label, srv_text)
+            if getattr(self.dashboard_server_dot, '_laas_last_color', None) != dot_color:
+                self.dashboard_server_dot.configure(text_color=dot_color)
+                self.dashboard_server_dot._laas_last_color = dot_color
         if not info or not hasattr(self, 'server_status_label'):
             return
         if engine_name == 'seppia' and (info['online'] or info.get('starting') or sel_profile):
             state_label = tr('Запуск / загрузка…') if info.get('starting') else tr('Готов (Ready)') if info['online'] else tr('Остановлен')
-            self.server_status_label.configure(text=f'seppia · {state_label}', text_color=WARNING if info.get('starting') else ACCENT if info['online'] else MUTED)
+            self._set_text_cached(self.server_status_label, f'seppia · {state_label}', WARNING if info.get('starting') else ACCENT if info['online'] else MUTED)
         else:
-            self.server_status_label.configure(text=pm.describe(info), text_color=ACCENT if info['online'] else MUTED)
+            self._set_text_cached(self.server_status_label, pm.describe(info), ACCENT if info['online'] else MUTED)
         lines = [tr('Адрес для агентов на этом ПК: {url}', url=info['api_url'])]
         if info.get('lan_urls'):
             lines.append(tr('Адреса из локальной сети: {urls}', urls=', '.join(info['lan_urls'])))
@@ -1467,7 +1527,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             lines.append(live_line)
         if info.get('loading'):
             lines.append(tr('Загружается модель: {models}', models=', '.join(info['loading'])))
-        self.server_detail_label.configure(text='\n'.join(lines))
+        self._set_text_cached(self.server_detail_label, '\n'.join(lines))
 
     @staticmethod
     def _format_seppia_live_metrics(info):
@@ -1486,14 +1546,15 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         info = self.backend_info or {}
         engine_name, sel_profile = self._preferred_engine_and_profile(info)
         if getattr(self, 'dashboard_backend_heading', None):
-            self.dashboard_backend_heading.configure(
-                text=tr('СЕРВЕР МОДЕЛЕЙ · SEPPIA') if engine_name == 'seppia' else tr('СЕРВЕР МОДЕЛЕЙ · LLAMA-SWAP')
+            self._set_text_cached(
+                self.dashboard_backend_heading,
+                tr('СЕРВЕР МОДЕЛЕЙ · SEPPIA') if engine_name == 'seppia' else tr('СЕРВЕР МОДЕЛЕЙ · LLAMA-SWAP'),
             )
         if info.get('starting'):
-            value.configure(text=tr('Загрузка…'), text_color=WARNING)
+            self._set_text_cached(value, tr('Загрузка…'), WARNING)
         else:
-            value.configure(text=(tr('Работает') if info.get('owned') else tr('Работает (не Station)')) if backend else tr('Остановлен'),
-                text_color=ACCENT if backend else MUTED)
+            self._set_text_cached(value, (tr('Работает') if info.get('owned') else tr('Работает (не Station)')) if backend else tr('Остановлен'),
+                ACCENT if backend else MUTED)
         if backend or info.get('starting'):
             lines = [f"{engine_name} · {info.get('listen') or info.get('url', model_server.local_url()).removeprefix('http://')}"]
             lines[0] += f' · PID {info["pid"]}' if info.get('pid') else ''
@@ -1502,34 +1563,33 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                 lines.append(live_line)
             if info.get('lan_urls'):
                 lines.append(tr('Сеть: {addresses}', addresses=', '.join(u.removeprefix('http://').removesuffix('/v1') for u in info['lan_urls'])))
-            detail.configure(text='\n'.join(lines))
+            self._set_text_cached(detail, '\n'.join(lines))
         elif engine_name == 'seppia' and sel_profile:
             from ..engines.seppia import find_seppia_executable
             seppia_ok = bool(find_seppia_executable(sel_profile.seppia_executable))
             addr = f"{sel_profile.seppia_host or '127.0.0.1'}:{int(sel_profile.seppia_port or 8080)}"
-            detail.configure(text=tr('Запустится через seppia на {address}', address=addr) if seppia_ok else
+            self._set_text_cached(detail, tr('Запустится через seppia на {address}', address=addr) if seppia_ok else
                 tr('Не найден seppia.exe: укажите путь в профиле или в «Настройках»'))
         else:
             ready = model_server.swap_executable() and model_server.llama_server_executable()
-            detail.configure(text=tr('Запустится при загрузке модели на {address}', address=model_server.local_url().removeprefix('http://')) if ready else
+            self._set_text_cached(detail, tr('Запустится при загрузке модели на {address}', address=model_server.local_url().removeprefix('http://')) if ready else
                 tr('Не найден движок: укажите папку в «Настройках»'))
         value, detail = self.dashboard_stats['model']
         names = self.ready_model_names or running
         title = names[0] if names else tr('Не загружена')
-        value.configure(text=title if len(title) < 45 else title[:42]+'…', text_color=TEXT if names else MUTED)
+        self._set_text_cached(value, title if len(title) < 45 else title[:42]+'…', TEXT if names else MUTED)
         loading = (self.backend_info or {}).get('loading') or []
         profile = next((m for m in profile_storage.model_profiles.values() if m.backend_model_id in running), None)
         ctx_str = 'auto' if (profile and getattr(profile, 'seppia_ctx_auto', False)) else (f'{profile.context // 1024}K' if profile else '')
-        detail.configure(text=(tr('id: {id} · контекст {context}', id=profile.backend_model_id, context=ctx_str) if profile else
+        self._set_text_cached(detail, (tr('id: {id} · контекст {context}', id=profile.backend_model_id, context=ctx_str) if profile else
             tr('Готово моделей: {count}', count=len(running))) if running else tr('Загружается: {models}', models=', '.join(loading)) if loading else tr('Выберите модель ниже'))
         value, detail = self.dashboard_stats['agent']
         fid = self.frontend_combo.get()
         frontend = self.controller.frontends.get(fid, {})
-        value.configure(text=frontend.get('name', tr('Не выбран')))
         from .agent_controls import frontend_state_text
         state = self.frontend_states.get(fid, {})
-        detail.configure(text=frontend_state_text(frontend, state) if frontend else tr('Выберите агента ниже'))
-        value.configure(text_color=ACCENT if state.get('running') else TEXT)
+        self._set_text_cached(value, frontend.get('name', tr('Не выбран')), ACCENT if state.get('running') else TEXT)
+        self._set_text_cached(detail, frontend_state_text(frontend, state) if frontend else tr('Выберите агента ниже'))
         ids = tuple(d.uuid for d in top.devices)
         if self.dashboard_gpu_ids != ids:
             self.dashboard_gpu_ids = ids
@@ -1556,23 +1616,22 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                     text_color=MUTED).grid(row=0, column=0, columnspan=3, sticky='w')
         for d in top.devices:
             mode, temp, memory, bar = self.dashboard_gpus[d.uuid]
-            mode.configure(text=d.driver_mode + (' · ' + tr('подключён экран') if d.display_active else ''))
-            temp.configure(text=f'{number(d.temp_c, "°C")}  ·  {number(d.load_percent, "%")} GPU')
+            self._set_text_cached(mode, d.driver_mode + (' · ' + tr('подключён экран') if d.display_active else ''))
+            self._set_text_cached(temp, f'{number(d.temp_c, "°C")}  ·  {number(d.load_percent, "%")} GPU')
             known = d.vram_total_mib and d.vram_used_mib is not None
-            memory.configure(text=tr('VRAM  {used} / {total} ГБ', used=f'{d.vram_used_mib/1024:.1f}', total=f'{d.vram_total_mib/1024:.1f}') if known else tr('VRAM: измерение недоступно'))
-            bar.configure(progress_color=ACCENT if known else EDGE)
-            bar.set(max(0, min(1, d.vram_used_mib/d.vram_total_mib)) if known else 0)
+            self._set_text_cached(memory, tr('VRAM  {used} / {total} ГБ', used=f'{d.vram_used_mib/1024:.1f}', total=f'{d.vram_total_mib/1024:.1f}') if known else tr('VRAM: измерение недоступно'))
+            self._set_progress_cached(bar, max(0, min(1, d.vram_used_mib/d.vram_total_mib)) if known else 0, ACCENT if known else EDGE)
 
         # System resources metrics update (pre-collected in background thread to avoid UI lag)
         if hasattr(self, 'sys_cpu_val') and sys_metrics:
             try:
-                self.sys_cpu_val.configure(text=tr('{pct}% ({cores} ядер)', pct=sys_metrics['cpu_pct'], cores=sys_metrics['cores']))
-                self.sys_cpu_bar.set(max(0.0, min(1.0, sys_metrics['cpu_pct'] / 100.0)))
-                self.sys_ram_val.configure(text=tr('{used} / {total} ГБ ({pct}%)', used=f"{sys_metrics['mem_used_gb']:.1f}", total=f"{sys_metrics['mem_total_gb']:.1f}", pct=sys_metrics['mem_pct']))
-                self.sys_ram_bar.set(max(0.0, min(1.0, sys_metrics['mem_pct'] / 100.0)))
-                self.sys_disk_val.configure(text=tr('{drive} {free} ГБ свободно', drive=sys_metrics['drive_name'], free=sys_metrics['disk_free_gb']))
-                self.sys_disk_bar.set(max(0.0, min(1.0, sys_metrics['disk_pct'] / 100.0)))
-                self.sys_net_val.configure(text=sys_metrics['net_str'])
+                self._set_text_cached(self.sys_cpu_val, tr('{pct}% ({cores} ядер)', pct=sys_metrics['cpu_pct'], cores=sys_metrics['cores']))
+                self._set_progress_cached(self.sys_cpu_bar, max(0.0, min(1.0, sys_metrics['cpu_pct'] / 100.0)))
+                self._set_text_cached(self.sys_ram_val, tr('{used} / {total} ГБ ({pct}%)', used=f"{sys_metrics['mem_used_gb']:.1f}", total=f"{sys_metrics['mem_total_gb']:.1f}", pct=sys_metrics['mem_pct']))
+                self._set_progress_cached(self.sys_ram_bar, max(0.0, min(1.0, sys_metrics['mem_pct'] / 100.0)))
+                self._set_text_cached(self.sys_disk_val, tr('{drive} {free} ГБ свободно', drive=sys_metrics['drive_name'], free=sys_metrics['disk_free_gb']))
+                self._set_progress_cached(self.sys_disk_bar, max(0.0, min(1.0, sys_metrics['disk_pct'] / 100.0)))
+                self._set_text_cached(self.sys_net_val, sys_metrics['net_str'])
             except Exception:
                 pass
 
@@ -1586,6 +1645,10 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                 os.startfile(str(ld))
         elif action == 'quit':
             self.quit_app()
+        elif action == 'display_off':
+            from ..display_power import schedule_display_off
+            if not schedule_display_off() and hasattr(self, 'status_label'):
+                self.status_label.configure(text=tr('Выключение экрана доступно только в Windows.'), text_color=MUTED)
         elif getattr(self, 'gpu_dialog', None) and self.gpu_dialog.winfo_exists():
             self.gpu_dialog.lift()
         elif getattr(self, 'service_editor', None) and self.service_editor.winfo_exists():
@@ -1624,7 +1687,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             self._service_action(action.removeprefix('service_'), value)
         elif action == 'tray_style':
             config.set('tray_style', value)
-            self.tray_style_choice.set(value)
+            if hasattr(self, 'tray_style_choice') and self.tray_style_choice.winfo_exists():
+                self.tray_style_choice.set(value)
             self._preview_tray_preferences()
             self._refresh_tray(rebuild=True)
 
@@ -1644,6 +1708,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
 
     def notify(self, message, title='LAAS'):
         """Tray balloon when available, otherwise the status line. Safe to call from the UI thread only."""
+        if hasattr(self, '_tray_notify_async') and self._tray_notify_async(message, title):
+            return
         if self.tray and getattr(self.tray, 'HAS_NOTIFICATION', False):
             try:
                 self.tray.notify(message, title)
@@ -1666,11 +1732,18 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         except Exception:
             pass
         update_manager.unsubscribe(self._on_app_update_event)
+        if hasattr(self, '_on_station_update_event'):
+            update_manager.unsubscribe(self._on_station_update_event)
         self.startup_cancel.set()
         self.stop_event.set()
+        if hasattr(self, '_tray_wakeup'):
+            self._tray_wakeup.set()
         for job in self.tk.splitlist(self.tk.call('after', 'info')):
             self.tk.call('after', 'cancel', job)  # Widgets release their own Tcl commands on destroy.
         for icon in self.tray_icons:
-            icon.stop()
+            try:
+                icon.stop()
+            except Exception:
+                pass
         self.destroy()
 

@@ -70,7 +70,8 @@ class LogsPage:
         self.log_info.pack(fill='x', padx=20, pady=(0, 14))
 
         self.page_show_hooks['logs'] = self._logs_page_shown
-        self.after(AUTO_REFRESH_MS, self._logs_tick)
+        if not getattr(self, 'stop_event', None) or not self.stop_event.is_set():
+            self.after(AUTO_REFRESH_MS, self._logs_tick)
 
     # ------------------------------------------------------------ sources
     def _log_names(self):
@@ -206,7 +207,8 @@ class LogsPage:
                 self._refresh_log_view()
         except Exception:
             logging.getLogger(__name__).exception('Log auto-refresh failed')
-        self.after(AUTO_REFRESH_MS, self._logs_tick)
+        if not getattr(self, 'stop_event', None) or not self.stop_event.is_set():
+            self.after(AUTO_REFRESH_MS, self._logs_tick)
 
     # ------------------------------------------------------------ actions
     def _open_selected_log(self):

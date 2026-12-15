@@ -136,11 +136,17 @@ class MaintenancePage:
     # ── Station updates ──
     def _on_station_update_event(self, state, data):
         try:
-            self.after(0, self._sync_station_update_ui, state, data)
+            stop_evt = getattr(self, 'stop_event', None)
+            if stop_evt is not None and stop_evt.is_set():
+                return
+            if hasattr(self, 'call_in_ui'):
+                self.call_in_ui(lambda s=state, d=data: self._sync_station_update_ui(s, d))
         except Exception:
             pass
 
     def _sync_station_update_ui(self, state, data):
+        if not hasattr(self, 'station_update_status') or not self.station_update_status.winfo_exists():
+            return
         for btn in (self.station_btn_download, self.station_btn_apply, self.station_btn_cancel):
             btn.pack_forget()
 

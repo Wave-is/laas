@@ -118,12 +118,35 @@ class StationController:
         config.update({'preferred_frontend': id, 'primary_agent_runtime': frontend['runtime_id']})
         return {'Success': True, 'Message': tr('Выбран: {name}', name=frontend['name'])}
 
+    def desktop_frontend_names(self):
+        """Lowercase executable basenames for configured desktop frontends."""
+        return {
+            Path(f['executable']).name.lower()
+            for f in self.frontends.values()
+            if f.get('type') == 'desktop' and f.get('executable')
+        }
+
     @staticmethod
-    def running_executables():
-        """Normalized executable path -> PID for all visible processes (one scan per poll)."""
+    def running_executables(target_names=None):
+        """Normalized executable path -> PID for visible processes (optionally filtered by exe name)."""
         import os
         import psutil
         result = {}
+        if target_names is not None:
+            names = {str(n).lower() for n in target_names if n}
+            if not names:
+                return result
+            for process in psutil.process_iter(['pid', 'name']):
+                name = (process.info.get('name') or '').lower()
+                if name not in names:
+                    continue
+                try:
+                    exe = process.exe()
+                except (psutil.Error, OSError):
+                    continue
+                if exe:
+                    result.setdefault(os.path.normcase(exe), process.info['pid'])
+            return result
         for process in psutil.process_iter(['pid', 'exe']):
             exe = process.info.get('exe')
             if exe:

@@ -54,12 +54,28 @@ class StartupControls:
             variable=self.windows_startup_var, command=self._toggle_windows_startup)
         self.windows_startup_check.pack(anchor='w', padx=20, pady=(8, 4))
         self.controls.append(self.windows_startup_check)
-        self.windows_startup_hint = ctk.CTkLabel(card, text='', anchor='w', text_color=MUTED, wraplength=770, justify='left')
+        self.windows_startup_hint = ctk.CTkLabel(card, text=tr('Проверка…'), anchor='w', text_color=MUTED, wraplength=770, justify='left')
         self.windows_startup_hint.pack(fill='x', padx=20, pady=(0, 12))
-        try:
-            self._windows_startup_loaded(self.windows_startup.status())
-        except Exception as exc:
-            self.windows_startup_hint.configure(text=str(exc))
+        def _load_windows_startup():
+            try:
+                state = self.windows_startup.status()
+                def _apply():
+                    if self.windows_startup_hint.winfo_exists():
+                        self._windows_startup_loaded(state)
+                if hasattr(self, 'call_in_ui'):
+                    self.call_in_ui(_apply)
+                else:
+                    _apply()
+            except Exception as exc:
+                msg = str(exc)
+                def _apply_err():
+                    if self.windows_startup_hint.winfo_exists():
+                        self.windows_startup_hint.configure(text=msg)
+                if hasattr(self, 'call_in_ui'):
+                    self.call_in_ui(_apply_err)
+                else:
+                    _apply_err()
+        threading.Thread(target=_load_windows_startup, name='laas-startup-status', daemon=True).start()
         self.startup_vars = {}
         for key, label in [('minimized', tr('Открывать Station свёрнутой в трей')),
                            ('enabled', tr('Автоматически запускать выбранные ниже компоненты')),
