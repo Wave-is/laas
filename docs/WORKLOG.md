@@ -1,5 +1,31 @@
 # Work log
 
+## 2026-12-15 — Комплексное развитие LAAS, компактное OTA и новые агенты (`v0.2.0-beta.39`)
+
+1. **Исправления ошибок и паритет `seppia` (Фаза 1)**:
+   - `src/ui/pages/schedules.py`: исправлен вызов `apply_gpu_profile` → `apply_gpu_profile_only`, добавлены `active_model`/`in_flight`/`requests_total` в `_schedules_poll`, обновлена строка статуса автовыгрузки при простое.
+   - `src/watchdog.py`: добавлена константа `SEPPIA_KEY`, обработка состояния `'starting'` и поддержка `seppia` в `create_watchdog`.
+   - `src/cluster_discovery.py`, `src/cluster_manager.py`, `src/telemetry_server.py`: порт телеметрии берётся из `config['telemetry_port']`, опрос GPU переведён на in-process `hardware.query_all_gpus()`, исправлен `NameError` в `_poll_llama_server`, убраны жёстко вшитые имена моделей/GPU.
+   - `src/engine_updates.py`, `src/ui/pages/maintenance.py`, `src/ui/tray_controls.py`: полная поддержка обновлений `empatraai/seppia`, переименование пункта трея в «Сервер моделей» и добавление подменю выбора движка `llama.cpp` ↔ `seppia` при сохранении `Выгрузить модель` последним пунктом.
+
+2. **Питание, хоткеи, компактное OTA и удалённое управление (Фазы 2–4)**:
+   - **Не давать ПК уснуть (`src/display_power.py`, `src/config.py`, `src/ui/tray_controls.py`, `src/ui/control_center.py`)**: `set_keep_awake()` через `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` в режимах `auto` / `always` / `off`.
+   - **Wake-on-LAN и удалённое управление (`src/cluster_manager.py`, `src/ui/pages/cluster.py`, `src/telemetry_server.py`)**: `send_wake_on_lan()` (магический UDP-пакет), хранение MAC/токена в XML кластера, защищённые Bearer-токеном (через `secret_store` и `hmac.compare_digest`) HTTP-маршруты `/api/control/{status, model/load, model/unload, backend/start, backend/stop}`.
+   - **Глобальные горячие клавиши (`src/hotkeys.py`)**: поток Win32 `RegisterHotKey` для `Ctrl+Alt+Shift+D` (погасить экран) и `Ctrl+Alt+Shift+U` (выгрузить модель).
+   - **Компактное OTA (`installer/Station.iss`, `build_installer.ps1`, `tools/prepare_release.py`, `tools/publish_release.py`, `src/app_updates.py`)**: поддержка флага `/DCoreOnly=1` для сборки `*-Update-x64.exe` без повторного включения `dist\engine\*`; автоматический выбор компактного обновления, если локальные движки уже установлены.
+
+3. **Сценарии, лёгкий клиент, советник VRAM, мастер первого запуска и новые агенты (Фаза 5)**:
+   - **Dashboard и Лёгкий клиент (`src/ui/control_center.py`, `src/ui/pages/hardware.py`)**: выбор сценария (`station_presets`) с Dashboard и из трея, отображение `tok/s` и `in_flight` для `llama.cpp` и `seppia`, режим `thin_client_mode` (сниженная частота опроса, пропуск `MetricsSampler` и `gpu_details.refresh()`), карточка настроек в `Settings`.
+   - **Опциональный LAN API-ключ (`src/model_server.py`, `src/model_backend.py`, `src/controller.py`, адаптеры)**: передача `--api-key` в `llama-server` и синхронизация ключа во все поддерживаемые агенты.
+   - **Новые опциональные агенты (`src/agents/claude_code/`, `src/agents/codex/`, `src/agents/opencode/`, `tests/conftest.py`)**: обнаружение, песочница конфигов для тестов и настройка провайдеров.
+   - **Умный советник VRAM (`src/compatibility.py`, `src/ui/pages/model_dialogs.py`)** и **Мастер первичной настройки (`src/ui/pages/wizard.py`)**.
+
+4. **Локализация, тесты, сборка и публикация (`v0.2.0-beta.39`)**:
+   - Обновлены каталоги `locales/en/*.json` и `locales/uk/*.json` (`92` ключа), добавлен `tests/test_autonomous_upgrades.py` (`13` тестов).
+   - Пройдены все `339` тестов `pytest` (включая `tests/test_i18n.py`) и `10` проверок протокола C# helper; `dist/LocalAgentAIStation/LocalAgentAIStation.exe --doctor` завершился с кодом `0`.
+   - Собраны `LocalAgentAIStation-0.2.0-beta.39-Setup-x64.exe` (`1 069 910 663` байт, `SHA256: c9f0de11997fcf543f20af80d2e4f8a2d4d15b52e9918ece80abff1296479c5a`) и `LocalAgentAIStation-0.2.0-beta.39-Update-x64.exe` (`23 810 655` байт, `SHA256: f9860a38dafba15d0a96dc1c0dfe3e5736e13efe2ca15775ecc23b5c8ec0049e`), коммит `436e8811cd76b1bbe9404b6c21b4a42c949dfa24`.
+   - Опубликован GitHub Release `v0.2.0-beta.39` (ID `483743846`, Latest, `prerelease: False`, все `6` артефактов); `releases/latest` и `app_updates.check('0.2.0-beta.38')` подтверждают `v0.2.0-beta.39`.
+
 ## 2026-12-15 — Выключение экрана из трея («Погасить экран») и устранение зависаний UI (`v0.2.0-beta.38`)
 
 1. **Принудительное выключение экрана (`src/display_power.py`, `src/ui/tray_controls.py`, `src/ui/control_center.py`, `locales/`)**:
