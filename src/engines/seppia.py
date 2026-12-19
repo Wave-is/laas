@@ -273,7 +273,7 @@ def build_seppia_command(profile, executable=None, weights_path=None):
     if vision_mode == 'on':
         mmproj = model_server.resolve_model_file(profile.mmproj_path) if profile.mmproj_path else None
         if mmproj and Path(mmproj).is_file():
-            argv += ['--vision', str(Path(mmproj))]
+            argv += ['--vision', 'on', '--vision-path', str(Path(mmproj))]
         else:
             argv += ['--vision', 'on']
     elif vision_mode in ('off', 'auto'):

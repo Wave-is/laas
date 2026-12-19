@@ -24,11 +24,11 @@ from .version import VERSION
 LLAMA = 'llama.cpp'
 SWAP = 'llama-swap'
 SEPPIA = 'seppia'
-REPOS = {LLAMA: 'ggml-org/llama.cpp', SWAP: 'mostlygeek/llama-swap', SEPPIA: 'empatraai/seppia'}
+REPOS = {LLAMA: 'ggml-org/llama.cpp', SWAP: 'mostlygeek/llama-swap', SEPPIA: 'sfumato-ai/seppia'}
 RELEASES_PAGE = {
     LLAMA: 'https://github.com/ggml-org/llama.cpp/releases',
     SWAP: 'https://github.com/mostlygeek/llama-swap/releases',
-    SEPPIA: 'https://github.com/empatraai/seppia/releases',
+    SEPPIA: 'https://github.com/sfumato-ai/seppia/releases',
 }
 KEEP_VERSIONS = 3
 ACTIVE_MANIFEST = 'laas-engine.json'
@@ -214,16 +214,28 @@ def pick_swap(rows):
     return None
 
 
-def pick_seppia(rows):
+def pick_seppia(rows, major=13):
     for release in rows:
         if release.get('draft'):
             continue
         tag = (release.get('tag_name') or '').strip()
         if not tag:
             continue
-        for asset in release.get('assets', []):
+        assets = release.get('assets') or []
+        by_name = {(a.get('name') or '').lower(): a for a in assets}
+        preferred = (
+            ['seppia-windows-x86_64-cu134.zip', 'seppia-windows-x86_64-cu128.zip', 'seppia-windows-x86_64.zip']
+            if (major is None or major >= 13)
+            else ['seppia-windows-x86_64-cu128.zip', 'seppia-windows-x86_64.zip']
+        )
+        for name in preferred:
+            if name in by_name:
+                return {'component': SEPPIA, 'tag': tag, 'label': tag,
+                        'asset': _asset(by_name[name]), 'cudart': None,
+                        'page': release.get('html_url') or RELEASES_PAGE[SEPPIA]}
+        for asset in assets:
             name = (asset.get('name') or '').lower()
-            if 'windows' in name and 'x64' in name and name.endswith('.zip'):
+            if 'windows' in name and ('x86_64' in name or 'x64' in name) and name.endswith('.zip'):
                 return {'component': SEPPIA, 'tag': tag, 'label': tag,
                         'asset': _asset(asset), 'cudart': None,
                         'page': release.get('html_url') or RELEASES_PAGE[SEPPIA]}
@@ -242,7 +254,7 @@ def check_updates(current, fetch=fetch_json):
             elif component == SWAP:
                 row['latest'] = pick_swap(rows)
             else:
-                row['latest'] = pick_seppia(rows)
+                row['latest'] = pick_seppia(rows, current.get('cuda_major'))
             if not row['latest']:
                 row['error'] = tr('подходящая сборка для Windows не найдена')
             else:

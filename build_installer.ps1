@@ -28,7 +28,7 @@ try {
                     $_.Extension -eq '.dll' -or $_.Name -like 'LICENSE*'
                 } | Copy-Item -Destination (Join-Path $engineOut $part)
             } else {
-                Get-ChildItem $source -File | Where-Object { $_.Extension -in '.exe', '.dll' -or $_.Name -like 'LICENSE*' -or $_.Name -eq 'README.md' -or $_.Name -eq 'seppia-version.json' } |
+                Get-ChildItem $source -File | Where-Object { $_.Extension -in '.exe', '.dll' -or $_.Name -like 'LICENSE*' -or $_.Name -eq 'README.md' -or $_.Name -eq 'README.txt' -or $_.Name -like '*-version.json' } |
                     Copy-Item -Destination (Join-Path $engineOut $part)
             }
         }

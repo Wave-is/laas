@@ -753,7 +753,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
         card = self.card(page, tr('Папки и сервер моделей'), tr('Данные и настройки Station: {path}', path=data_dir()))
         self.path_entries = {}
         for key, title, hint in [
-                ('runtime_dir', tr('Папка движка'), tr('Программы, которые запускают модели: llama-swap.exe, llama-server.exe (llama.cpp) и seppia.exe (empatraai/seppia). Встроенный движок ставится вместе со Station — оставьте поле пустым, чтобы использовать его. Другую папку указывайте, только если нужна своя сборка движка.')),
+                ('runtime_dir', tr('Папка движка'), tr('Программы, которые запускают модели: llama-swap.exe, llama-server.exe (llama.cpp) и seppia.exe (sfumato-ai/seppia). Встроенный движок ставится вместе со Station — оставьте поле пустым, чтобы использовать его. Другую папку указывайте, только если нужна своя сборка движка.')),
                 ('models_dir', tr('Папка моделей'), tr('Где лежат файлы моделей .gguf. Если в профиле модели указано только имя файла, он ищется здесь.')),
                 ('logs_dir', tr('Папка журналов (логов)'), tr('Куда сохраняются журналы работы станции (station.log). Оставьте пустым для папки по умолчанию. Можно указать локальный путь или общую сетевую папку (например \\\\server\\share\\laas-logs).'))]:
             ctk.CTkLabel(card, text=title, anchor='w', font=('Segoe UI', 13, 'bold')).pack(fill='x', padx=20, pady=(8, 0))

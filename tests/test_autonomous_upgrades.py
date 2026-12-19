@@ -138,17 +138,23 @@ def test_app_updates_select_download_asset():
 
 
 def test_engine_updates_seppia_version_and_pick():
-    parsed = engine_updates.parse_seppia_version('{"tag": "v0.3.2"}')
-    assert parsed == {'tag': 'v0.3.2', 'label': 'v0.3.2'}
-    picked = engine_updates.pick_seppia([{
-        'tag_name': 'v0.3.2',
+    parsed = engine_updates.parse_seppia_version('{"tag": "v0.8.0"}')
+    assert parsed == {'tag': 'v0.8.0', 'label': 'v0.8.0'}
+    rows = [{
+        'tag_name': 'v0.8.0',
         'draft': False,
-        'html_url': 'https://github.com/empatraai/seppia/releases/tag/v0.3.2',
-        'assets': [{'name': 'seppia-windows-x64.zip', 'browser_download_url': 'https://example.com/seppia.zip', 'size': 123}],
-    }])
-    assert picked['component'] == engine_updates.SEPPIA
-    assert picked['label'] == 'v0.3.2'
-    assert picked['asset']['name'] == 'seppia-windows-x64.zip'
+        'html_url': 'https://github.com/sfumato-ai/seppia/releases/tag/v0.8.0',
+        'assets': [
+            {'name': 'seppia-windows-x86_64-cu128.zip', 'browser_download_url': 'https://example.com/cu128.zip', 'size': 456},
+            {'name': 'seppia-windows-x86_64-cu134.zip', 'browser_download_url': 'https://example.com/cu134.zip', 'size': 123},
+        ],
+    }]
+    picked_13 = engine_updates.pick_seppia(rows, major=13)
+    assert picked_13['component'] == engine_updates.SEPPIA
+    assert picked_13['label'] == 'v0.8.0'
+    assert picked_13['asset']['name'] == 'seppia-windows-x86_64-cu134.zip'
+    picked_12 = engine_updates.pick_seppia(rows, major=12)
+    assert picked_12['asset']['name'] == 'seppia-windows-x86_64-cu128.zip'
 
 
 def test_telemetry_server_remote_control_auth(monkeypatch):

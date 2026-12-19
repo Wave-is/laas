@@ -1,6 +1,12 @@
 # Development handoff
 
-## Текущая работа — комплексное развитие LAAS (v0.2.0-beta.39, 2026-12-15)
+## Текущая работа — обновление всех движков и компонентов (`v0.2.0-beta.40`, 2026-12-19)
+- **Цель**: Обновить устаревшие движки (`seppia` `empatraai v0.5.0-empatra.1` → `sfumato-ai/seppia v0.8.0 cu134`, `llama.cpp b10869` → `b13501 CUDA 13.5`, `llama-swap v255` → `v284`) и Python-зависимости (`PyYAML 6.0.5`, `json5 0.17.3`), исправить `--vision-path` для `seppia v0.8.0`, перевести `fetch_engines.py` и `engine_updates.py` на актуальный upstream, собрать `Setup-x64.exe` и `Update-x64.exe` и опубликовать `v0.2.0-beta.40` как **Latest**.
+- **Этап**: Движки скачаны и проверены (`seppia.exe serve --help-all`, `llama-server.exe --version`, `llama-swap.exe --version`); запуск тестов и релизной сборки.
+- **Следующий конкретный шаг**: Закоммитить изменения, выполнить `build_installer.ps1 -EngineDir "D:\AI\QWEN_LOCAL_STACK_2026" -Offline`, проверить `--doctor` и опубликовать `v0.2.0-beta.40`.
+- **Критерий завершения**: `339` тестов `pytest` и `10` проверок C# helper пройдены, собраны `Setup-x64.exe` и `Update-x64.exe` для `v0.2.0-beta.40`, `--doctor` exit `0`, релиз опубликован как Latest.
+
+## История — комплексное развитие LAAS (v0.2.0-beta.39, 2026-12-15)
 - **Цель**: Исправить скрытые ошибки (расписания GPU/idle-unload, watchdog для `seppia`, порты/парсеры кластера и `telemetry_server`, обновление `seppia` в движках, паритет `seppia` в трее), добавить режим «Не давать ПК уснуть», Wake-on-LAN, глобальные горячие клавиши, компактный OTA-апдейт (`Update-x64.exe`), удалённое управление кластером, режим лёгкого клиента, сценарии на Dashboard/в трее, живую телеметрию инференса, адаптеры `Claude Code` / `Codex CLI` / `OpenCode`, опциональный LAN API-ключ, мастер первого запуска и советник VRAM, затем выпустить `v0.2.0-beta.39` на GitHub как **Latest**.
 - **Этап**: Завершено. Релиз `v0.2.0-beta.39` (коммит `436e8811cd76b1bbe9404b6c21b4a42c949dfa24`, Release ID `483743846`) опубликован на GitHub как Latest (`prerelease: False`): https://github.com/Wave-is/laas/releases/tag/v0.2.0-beta.39.
 - **Следующий конкретный шаг**: Обновить работающие экземпляры LAAS через встроенное OTA-обновление (скачает компактный `Update-x64.exe`, `23 810 655` байт вместо полного `1.07` ГБ) или через полный автономный установщик `Setup-x64.exe`.
