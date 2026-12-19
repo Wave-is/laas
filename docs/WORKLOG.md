@@ -1,5 +1,19 @@
 # Work log
 
+## 2026-12-19 — Обновление всех движков (`sfumato-ai/seppia v0.8.0`, `llama.cpp b13501`, `llama-swap v284`) и выпуск `v0.2.0-beta.40`
+
+1. **Движки и совместимость**:
+   - **`seppia`**: переход со старого форка `empatraai/seppia v0.5.0-empatra.1` на официальный **`sfumato-ai/seppia v0.8.0` (`cu134`)**. В `src/engines/seppia.py` обновлён вызов `--vision on --vision-path <mmproj>` под синтаксис `v0.8.0`.
+   - **`llama.cpp`**: обновление с `b10869` до **`b13501` (`CUDA 13.5`, Clang 22.1.8)** + `cudart-llama-bin-win-cuda-13.5-x64.zip`.
+   - **`llama-swap`**: обновление с `v255` до **`v284`**.
+   - **Python-зависимости**: обновлены `PyYAML` (`6.0.3` → `6.0.5`) и `json5` (`0.15.0` → `0.17.3`). (`Pillow 12.3.0` оставлен в рамках ограничения `requirements.txt`: `<13`).
+   - Обновлены `tools/fetch_engines.py` (автозагрузка всех трёх движков с очисткой старых бинарников и записью `*-version.json`), `src/engine_updates.py` (`sfumato-ai/seppia` с предпочтением `cu134`/`cu128`), `build_installer.ps1` (копирование `*-version.json` и `README.txt`), `src/ui/control_center.py` + `locales/{en,uk}/control_center.json` и `tests/test_autonomous_upgrades.py`.
+
+2. **Проверки, сборка и публикация (`v0.2.0-beta.40`)**:
+   - `339 passed` (`pytest`, включая `tests/test_i18n.py`, `tests/test_seppia.py` и `tests/test_autonomous_upgrades.py`), `10` проверок протокола C# helper, `dist/LocalAgentAIStation/LocalAgentAIStation.exe --doctor` exit `0` (`version: 0.2.0-beta.40`, `3` GPU).
+   - Собраны `LocalAgentAIStation-0.2.0-beta.40-Setup-x64.exe` (`1 348 369 886` байт, `SHA256: 3021994a5c071fa45f99812ae0c26820f5b032661f726da73b50ab25e791155c`) и `LocalAgentAIStation-0.2.0-beta.40-Update-x64.exe` (`23 815 806` байт, `SHA256: 177b0e0237206900e5c2464f7fa21707049be7d287e8e63a4680ea070c7812cd`), коммит `89c93c136b47858ca0e2144b029bbcac2ff87fb7`.
+   - Опубликован GitHub Release `v0.2.0-beta.40` (ID `488946275`, Latest, `prerelease: False`, все `6` артефактов); `releases/latest` и `app_updates.check('0.2.0-beta.39')` подтверждают `v0.2.0-beta.40`.
+
 ## 2026-12-15 — Комплексное развитие LAAS, компактное OTA и новые агенты (`v0.2.0-beta.39`)
 
 1. **Исправления ошибок и паритет `seppia` (Фаза 1)**:
