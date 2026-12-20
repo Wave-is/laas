@@ -18,6 +18,8 @@ class GpuDeviceInfo:
     is_tcc: bool = False
     tcc_supported: Optional[bool] = None
     display_active: Optional[bool] = None
+    display_count: int = 0
+    display_names: List[str] = field(default_factory=list)
     vram_total_mib: Optional[int] = None
     vram_free_mib: Optional[int] = None
     vram_used_mib: Optional[int] = None
@@ -83,8 +85,8 @@ class TopologyDiscoveryEngine:
         self._probe_cache = None
         self._probe_at = 0
         self._signature = None
-    def discover_live(self, force=False):
-        rows = hardware.query_all_gpus(force)
+    def discover_live(self, force=False, authoritative=False):
+        rows = hardware.query_all_gpus(force, authoritative=authoritative) if authoritative else hardware.query_all_gpus(force)
         devices = [GpuDeviceInfo(**{k: v for k, v in row.items() if k in GpuDeviceInfo.__dataclass_fields__}) for row in rows]
         top = HardwareTopology(devices=devices, discovery_error=hardware.last_error)
         signature = tuple((d.uuid, d.driver_mode) for d in devices)

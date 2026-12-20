@@ -128,5 +128,17 @@
   "Не давать ПК уснуть": "Keep PC awake",
   "Сервер моделей": "Model server",
   "Сценарии": "Presets",
-  "Сценарии не настроены": "No presets configured"
+  "Сценарии не настроены": "No presets configured",
+  "TCC · Вычисления": "TCC · Compute",
+  "TCC запрещён": "TCC blocked",
+  "WDDM · без монитора": "WDDM · no monitor",
+  "{count} монитора": "{count} monitors",
+  "Монитор": "Monitor",
+  "ожидает {mode}": "pending {mode}",
+  "Мониторы сейчас подключены к:": "Monitors currently attached to:",
+  "Мониторы сейчас подключены к: {list}": "Monitors currently attached to: {list}",
+  "без монитора": "no monitor",
+  "подключён": "connected",
+  "🖥 Монитор: {info}": "🖥 Monitor: {info}",
+  "🖥 Монитор: {info} (TCC запрещён)": "🖥 Monitor: {info} (TCC blocked)"
 }

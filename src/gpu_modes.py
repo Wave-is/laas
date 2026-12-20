@@ -50,9 +50,17 @@ class ProfileExecutionManager:
     QUICK_GPU_MODES = (('gpu-all-wddm', tr('Все GPU в WDDM'), ('WDDM',)),
                        ('gpu-all-tcc', tr('Все GPU в TCC'), ('TCC',)),
                        ('gpu-first-wddm-rest-tcc', tr('Первая GPU в WDDM, остальные в TCC'), ('WDDM', 'TCC')))
+    @staticmethod
+    def _sorted_nvidia(devices):
+        return sorted(
+            (d for d in devices if d.vendor == 'NVIDIA'),
+            key=lambda d: (d.pci_bus_id.lower() if d.pci_bus_id else '', d.index),
+        )
+
     def current_quick_mode(self, topology):
         """Which quick mode matches the actual driver modes of NVIDIA cards (None if none does)."""
-        modes = [d.driver_mode for d in sorted((d for d in topology.devices if d.vendor == 'NVIDIA'), key=lambda d: d.index)]
+        nvidia = self._sorted_nvidia(topology.devices)
+        modes = [d.driver_mode for d in nvidia]
         if not modes:
             return None
         if all(m == 'WDDM' for m in modes):
@@ -60,6 +68,11 @@ class ProfileExecutionManager:
         if all(m == 'TCC' for m in modes):
             return 'gpu-all-tcc'
         if modes[0] == 'WDDM' and all(m == 'TCC' for m in modes[1:]):
+            return 'gpu-first-wddm-rest-tcc'
+        display_nv = [d for d in nvidia if d.display_active is True]
+        if len(display_nv) == 1 and display_nv[0].driver_mode == 'WDDM' and all(
+            d.driver_mode == 'TCC' for d in nvidia if d.uuid != display_nv[0].uuid
+        ):
             return 'gpu-first-wddm-rest-tcc'
         return None
     def get_active_preset(self):
@@ -75,7 +88,7 @@ class ProfileExecutionManager:
         profile = profile_storage.get_gpu_profile(profile_id)
         if not profile:
             raise ValueError(tr('GPU-профиль «{profile_id}» не найден', profile_id=profile_id))
-        top = topology or self.get_current_topology()
+        top = topology or topology_engine.discover_live(force=True, authoritative=True)
         if top.discovery_error:
             raise ValueError(tr('Опрос оборудования не завершён: {error}', error=top.discovery_error))
         plan, warnings, changes = [], [], []
@@ -87,8 +100,9 @@ class ProfileExecutionManager:
             raise ValueError(tr('В профиле указаны GPU, которых сейчас нет: {gpus}', gpus=', '.join(sorted(missing))))
         displays = [d for d in top.devices if d.display_active is True]
         graphics = {d.uuid for d in displays or top.devices[:1]}
-        nvidia = sorted((d for d in top.devices if d.vendor == 'NVIDIA'), key=lambda d: d.index)
-        first_nvidia = nvidia[0].uuid if nvidia else None
+        nvidia = self._sorted_nvidia(top.devices)
+        nvidia_displays = {d.uuid for d in nvidia if d.display_active is True}
+        primary_wddm_nvidia = nvidia_displays if nvidia_displays else ({nvidia[0].uuid} if nvidia else set())
         for d in top.devices:
             if d.uuid.lower() in excluded or (included and d.uuid.lower() not in included):
                 continue
@@ -100,7 +114,7 @@ class ProfileExecutionManager:
                 if profile.general_policy == 'all_wddm': target = 'WDDM'
                 elif profile.general_policy in ('all_tcc', 'all_compute'): target = 'TCC'
                 elif profile.general_policy == 'one_graphics_rest_compute': target = 'WDDM' if d.uuid in graphics else 'TCC'
-                elif profile.general_policy == 'first_wddm_rest_tcc': target = 'WDDM' if d.uuid == first_nvidia else 'TCC'
+                elif profile.general_policy == 'first_wddm_rest_tcc': target = 'WDDM' if d.uuid in primary_wddm_nvidia else 'TCC'
             if target in ('UNCHANGED', 'UNSUPPORTED'):
                 continue
             if d.vendor != 'NVIDIA':
@@ -121,8 +135,21 @@ class ProfileExecutionManager:
             plan.append({'gpu_stable_id': d.uuid, 'target_mode': target})
             changes.append({'gpu_stable_id': d.uuid, 'name': d.name, 'index': d.index,
                 'current_mode': d.driver_mode, 'pending_mode': d.pending_driver_mode, 'target_mode': target})
+        display_gpus = [
+            {
+                'index': d.index,
+                'name': d.name,
+                'uuid': d.uuid,
+                'vendor': d.vendor,
+                'driver_mode': d.driver_mode,
+                'display_count': int(getattr(d, 'display_count', 0) or (1 if d.display_active else 0)),
+                'display_names': list(getattr(d, 'display_names', None) or []),
+            }
+            for d in top.devices
+            if d.display_active is True
+        ]
         return {'Plan': plan, 'Warnings': warnings, 'Profile': profile.id,
-            'ProfileName': profile.name, 'Changes': changes}
+            'ProfileName': profile.name, 'Changes': changes, 'DisplayGpus': display_gpus}
 
     def gpu_status(self, topology=None):
         """Return structured GPU driver mode and helper status for CLI/agent callers."""
@@ -213,7 +240,7 @@ class ProfileExecutionManager:
             self.log('GPU helper service is not running; using a one-time elevated switch')
             response = apply_plan_elevated(plan, timeout_ms=60000+15000*len(plan))
         hardware.reinit()
-        verified = topology_engine.discover_live(force=True)
+        verified = topology_engine.discover_live(force=True, authoritative=True)
         if response.get('RebootRequired'):
             response['Message'] = tr('Драйвер применит новые режимы только после перезагрузки Windows.')
         if response.get('Success'):
@@ -242,7 +269,7 @@ class ProfileExecutionManager:
                 target = str(target_mode or '').strip().upper()
                 if target not in ('TCC', 'WDDM'):
                     return {'Success': False, 'Message': tr('Недопустимый режим GPU: {mode}. Ожидается TCC или WDDM.', mode=target_mode)}
-                top = self.get_current_topology()
+                top = topology_engine.discover_live(force=True, authoritative=True)
                 if top.discovery_error:
                     return {'Success': False, 'Message': tr('Опрос оборудования не завершён: {error}', error=top.discovery_error)}
                 devices = self._resolve_nvidia_devices(top, gpu_selector)
@@ -283,7 +310,7 @@ class ProfileExecutionManager:
     def apply_gpu_profile_only(self, gpu_profile_id, suppress_model_handling=False, expected_plan=None, check_agents=True):
         with self._lock:
             try:
-                top = self.get_current_topology()
+                top = topology_engine.discover_live(force=True, authoritative=True)
                 preview = self.preview_gpu_plan(gpu_profile_id, top)
                 plan = preview['Plan']
                 # A reviewed (including empty) plan never authorizes newly discovered changes.

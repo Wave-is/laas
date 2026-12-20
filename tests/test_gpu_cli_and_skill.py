@@ -46,6 +46,7 @@ def test_gpu_status_reports_devices_and_helper(monkeypatch):
     mgr = ProfileExecutionManager()
     top = _make_topology(modes=('WDDM', 'TCC'))
     monkeypatch.setattr(mgr, 'get_current_topology', lambda: top)
+    monkeypatch.setattr('src.gpu_modes.topology_engine.discover_live', lambda force=False, authoritative=False: top)
     monkeypatch.setattr('src.gpu_modes.gpu_service_client.is_service_installed', lambda: True)
     monkeypatch.setattr('src.gpu_modes.gpu_service_client.is_service_running', lambda: True)
 
@@ -67,7 +68,7 @@ def test_set_gpu_mode_single_card_tcc_and_back_to_wddm(monkeypatch):
         return _make_topology(modes=tuple(state['modes']))
 
     monkeypatch.setattr(mgr, 'get_current_topology', current_top)
-    monkeypatch.setattr('src.gpu_modes.topology_engine.discover_live', lambda force=False: current_top())
+    monkeypatch.setattr('src.gpu_modes.topology_engine.discover_live', lambda force=False, authoritative=False: current_top())
     monkeypatch.setattr('src.gpu_modes.hardware.reinit', lambda: None)
     monkeypatch.setattr('src.gpu_modes.pm.is_llama_swap_running', lambda: False)
     monkeypatch.setattr('src.gpu_modes.gpu_service_client.is_service_running', lambda: True)
@@ -107,6 +108,7 @@ def test_set_gpu_mode_blocks_tcc_on_display_active_and_requires_selector_on_mult
     mgr = ProfileExecutionManager()
     top = _make_topology(modes=('WDDM', 'WDDM'), displays=(True, False))
     monkeypatch.setattr(mgr, 'get_current_topology', lambda: top)
+    monkeypatch.setattr('src.gpu_modes.topology_engine.discover_live', lambda force=False, authoritative=False: top)
 
     # GPU 0 has active display -> cannot switch to TCC
     res_disp = mgr.set_gpu_mode('TCC', gpu_selector='0')

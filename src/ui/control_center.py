@@ -1264,7 +1264,10 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
     def _poll(self):
         while not self.stop_event.is_set():
             try:
-                top = topology_engine.discover_live()
+                if gpu_mode_manager.state == 'SWITCHING' and self.topology is not None:
+                    top = self.topology
+                else:
+                    top = topology_engine.discover_live()
                 backend_info = pm.active_backend_info()
                 backend = bool(backend_info.get('online'))
                 service_states = shared_services.poll(allow_restart=not self.busy and gpu_mode_manager.state == 'IDLE')
@@ -1656,7 +1659,30 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                     text_color=MUTED).grid(row=0, column=0, columnspan=3, sticky='w')
         for d in top.devices:
             mode, temp, memory, bar = self.dashboard_gpus[d.uuid]
-            self._set_text_cached(mode, d.driver_mode + (' · ' + tr('подключён экран') if d.display_active else ''))
+            names = list(getattr(d, 'display_names', None) or [])
+            disp_count = int(getattr(d, 'display_count', 0) or (len(names) if names else (1 if d.display_active else 0)))
+            if d.display_active is True:
+                if names:
+                    shown = ', '.join(names[:2]) + (f' +{len(names) - 2}' if len(names) > 2 else '')
+                elif disp_count > 1:
+                    shown = tr('{count} монитора', count=disp_count)
+                else:
+                    shown = tr('Монитор')
+                lock_suffix = (' · ' + tr('TCC запрещён')) if d.vendor == 'NVIDIA' else ''
+                mode_text = f'{d.driver_mode} · 🖥 {shown}{lock_suffix}'
+                mode_color = WARNING
+            elif d.driver_mode == 'TCC':
+                mode_text = tr('TCC · Вычисления')
+                mode_color = ACCENT
+            elif d.driver_mode == 'WDDM' and d.display_active is False:
+                mode_text = tr('WDDM · без монитора')
+                mode_color = MUTED
+            else:
+                mode_text = d.driver_mode
+                mode_color = MUTED
+            if d.pending_driver_mode not in ('UNKNOWN', d.driver_mode):
+                mode_text += ' · ' + tr('ожидает {mode}', mode=d.pending_driver_mode)
+            self._set_text_cached(mode, mode_text, mode_color)
             self._set_text_cached(temp, f'{number(d.temp_c, "°C")}  ·  {number(d.load_percent, "%")} GPU')
             known = d.vram_total_mib and d.vram_used_mib is not None
             self._set_text_cached(memory, tr('VRAM  {used} / {total} ГБ', used=f'{d.vram_used_mib/1024:.1f}', total=f'{d.vram_total_mib/1024:.1f}') if known else tr('VRAM: измерение недоступно'))

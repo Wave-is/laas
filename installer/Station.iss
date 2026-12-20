@@ -67,6 +67,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
+#ifndef CoreOnly
+Type: filesandordirs; Name: "{app}\engine"
+#endif
 
 [Files]
 Source: "..\dist\LocalAgentAIStation\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace

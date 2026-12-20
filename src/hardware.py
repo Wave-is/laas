@@ -93,6 +93,7 @@ class HardwareEngine:
                 except Exception:
                     pass
             self._cache_at = 0
+            self._prefer_smi_until = time.monotonic() + 10.0
             self._init_nvml()
 
     def _query_via_nvml(self):
@@ -112,8 +113,11 @@ class HardwareEngine:
             if self.nvml.nvmlDeviceGetHandleByIndex_v2(i, ctypes.byref(dev)) != 0:
                 continue
             uuid_buf = ctypes.create_string_buffer(64)
-            self.nvml.nvmlDeviceGetUUID(dev, uuid_buf, 64)
+            if self.nvml.nvmlDeviceGetUUID(dev, uuid_buf, 64) != 0:
+                continue
             uuid_str = uuid_buf.value.decode('utf-8', errors='replace').strip()
+            if not uuid_str:
+                continue
 
             name_buf = ctypes.create_string_buffer(64)
             self.nvml.nvmlDeviceGetName(dev, name_buf, 64)
@@ -156,6 +160,9 @@ class HardwareEngine:
             disp = ctypes.c_int()
             display_active = bool(disp.value) if hasattr(self.nvml, 'nvmlDeviceGetDisplayActive') and self.nvml.nvmlDeviceGetDisplayActive(dev, ctypes.byref(disp)) == 0 else None
 
+            if driver_mode == 'TCC' and display_active is True:
+                raise RuntimeError(f'Contradictory NVML state for {uuid_str}: TCC with active display')
+
             result.append(dict(
                 index=i, uuid=uuid_str, pci_bus_id=pci_str, name=name_str,
                 vendor='NVIDIA', driver_mode=driver_mode, pending_driver_mode=pending_mode,
@@ -167,25 +174,47 @@ class HardwareEngine:
                 vram_used_pct=round(used / total * 100, 1) if total and used is not None else None,
                 nvlink_active=None, nvlink_links=None, driver_version=driver_version
             ))
+        if result and all(r.get('pci_bus_id') for r in result):
+            result.sort(key=lambda r: (r['pci_bus_id'].lower(), r['index']))
         return result
 
     def _query_via_nvidia_smi(self):
         fields = 'index,uuid,pci.bus_id,name,driver_model.current,driver_model.pending,temperature.gpu,utilization.gpu,memory.total,memory.used,memory.free,display_active,driver_version'
-        return parse_smi_csv(run_smi('--query-gpu=' + fields, '--format=csv,noheader,nounits'))
+        rows = parse_smi_csv(run_smi('--query-gpu=' + fields, '--format=csv,noheader,nounits'))
+        if rows and all(r.get('pci_bus_id') for r in rows):
+            rows.sort(key=lambda r: (r['pci_bus_id'].lower(), r['index']))
+        return rows
 
-    def query_all_gpus(self, force=False):
+    def query_all_gpus(self, force=False, authoritative=False):
         with self._lock:
-            if not force and time.monotonic() - self._cache_at < 2.0:
+            prefer_smi = authoritative or (time.monotonic() < getattr(self, '_prefer_smi_until', 0.0))
+            if not force and not prefer_smi and time.monotonic() - self._cache_at < 2.0:
                 return [dict(g) for g in self._cache]
             self.last_error = None
             rows = []
-            if self.is_available:
+            if prefer_smi:
+                try:
+                    rows = self._query_via_nvidia_smi()
+                except FileNotFoundError:
+                    rows = []
+                except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                    self.last_error = str(exc)
+                    rows = []
+            if not rows and self.is_available:
                 try:
                     rows = self._query_via_nvml()
                 except Exception as exc:
                     self.last_error = str(exc)
                     rows = []
-            if not rows:
+                    if 'Contradictory NVML state' in self.last_error:
+                        try:
+                            if self.nvml:
+                                self.nvml.nvmlShutdown()
+                        except Exception:
+                            pass
+                        self._prefer_smi_until = time.monotonic() + 10.0
+                        self._init_nvml()
+            if not rows and not prefer_smi:
                 try:
                     rows = self._query_via_nvidia_smi()
                 except FileNotFoundError:
@@ -195,7 +224,7 @@ class HardwareEngine:
                     rows = []
             if os.name == 'nt':
                 now = time.monotonic()
-                if not hasattr(self, '_dxgi_cache') or force or (now - getattr(self, '_dxgi_cache_at', 0) > 60.0):
+                if not hasattr(self, '_dxgi_cache') or force or prefer_smi or (now - getattr(self, '_dxgi_cache_at', 0) > 10.0):
                     try:
                         from .windows_graphics import enumerate_adapters
                         self._dxgi_cache = enumerate_adapters()
@@ -203,6 +232,25 @@ class HardwareEngine:
                     except Exception as exc:
                         self._dxgi_cache = []
                         self.last_error = self.last_error or str(exc)
+                dxgi_nv_active = [
+                    r for r in getattr(self, '_dxgi_cache', [])
+                    if r.get('vendor') == 'NVIDIA' and r.get('display_active')
+                ]
+                nv_display_idx = 0
+                for row in rows:
+                    if row.get('vendor') == 'NVIDIA':
+                        if row.get('display_active') is True:
+                            if nv_display_idx < len(dxgi_nv_active):
+                                match = dxgi_nv_active[nv_display_idx]
+                                row['display_names'] = list(match.get('display_names') or [])
+                                row['display_count'] = int(match.get('display_count') or len(row['display_names']) or 1)
+                            else:
+                                row.setdefault('display_names', [])
+                                row['display_count'] = max(1, int(row.get('display_count') or 1))
+                            nv_display_idx += 1
+                        else:
+                            row.setdefault('display_names', [])
+                            row.setdefault('display_count', 0)
                 for row in getattr(self, '_dxgi_cache', []):
                     # DXGI enumeration cannot see TCC; NVIDIA UUIDs remain authoritative.
                     if row['vendor'] != 'NVIDIA' or not rows:

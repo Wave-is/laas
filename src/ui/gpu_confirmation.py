@@ -57,6 +57,18 @@ class GpuConfirmDialog(ctk.CTkToplevel):
         for line in change_lines(preview):
             ctk.CTkLabel(body, text=line, font=('Segoe UI', 15), justify='left',
                 anchor='w', wraplength=570).pack(fill='x', padx=14, pady=10)
+        display_gpus = preview.get('DisplayGpus') or []
+        if display_gpus:
+            disp_lines = []
+            for dg in display_gpus:
+                names = list(dg.get('display_names') or [])
+                count = int(dg.get('display_count') or (len(names) if names else 1))
+                info = ', '.join(names) if names else (tr('{count} монитора', count=count) if count > 1 else tr('подключён'))
+                disp_lines.append(f"• GPU {dg['index']} · {dg['name']} ({dg['driver_mode']}): {info}")
+            ctk.CTkLabel(body, text=tr('Мониторы сейчас подключены к:'), font=('Segoe UI', 14, 'bold'),
+                text_color='#56d6b1', anchor='w').pack(fill='x', padx=14, pady=(10, 2))
+            ctk.CTkLabel(body, text='\n'.join(disp_lines), font=('Segoe UI', 13), justify='left',
+                text_color='#e6eef6', anchor='w', wraplength=570).pack(fill='x', padx=14, pady=(0, 8))
         if any(p['target_mode'] == 'TCC' for p in preview['Plan']):
             ctk.CTkLabel(body, text=tr('Важно: мониторы и TCC'), font=('Segoe UI', 16, 'bold'),
                 text_color='#f8bd80', anchor='w').pack(fill='x', padx=14, pady=(14, 4))
@@ -139,6 +151,24 @@ class GpuControls:
         if hasattr(self, 'gpu_combo') and getattr(self.gpu_combo, 'winfo_exists', lambda: False)():
             self.gpu_combo.set(config.get('active_gpu_profile'))
         self._refresh_tray(rebuild=True)
+        # Immediately push an authoritative post-switch snapshot so UI shows true TCC/WDDM state.
+        if hasattr(self, 'call_in_ui') and hasattr(self, '_update_dashboard'):
+            import threading
+            def _refresh_now():
+                try:
+                    from ..hardware_topology import topology_engine
+                    top = topology_engine.discover_live(force=True, authoritative=True)
+                    def _apply():
+                        self.topology = top
+                        if hasattr(self, '_update_hardware'):
+                            self._update_hardware(top)
+                        if hasattr(self, 'dashboard_gpu_ids'):
+                            self._update_dashboard(top, bool(getattr(self, 'backend_online', False)), list(getattr(self, 'ready_model_ids', [])))
+                        self._refresh_tray(rebuild=True)
+                    self.call_in_ui(_apply)
+                except Exception:
+                    logging.getLogger(__name__).debug('Post-switch authoritative refresh failed', exc_info=True)
+            threading.Thread(target=_refresh_now, name='laas-gpu-post-refresh', daemon=True).start()
         # A no-op from the hidden tray needs feedback without opening the dashboard.
         if self.state() == 'withdrawn':
             if hasattr(self, '_tray_notify_async') and self._tray_notify_async(message, 'LAAS'):

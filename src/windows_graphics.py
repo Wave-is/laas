@@ -49,6 +49,7 @@ def enumerate_adapters():
                 vendor = {0x10DE: 'NVIDIA', 0x1002: 'AMD', 0x8086: 'Intel'}.get(desc.VendorId, 'Other')
                 luid = f'{desc.AdapterLuid.HighPart & 0xffffffff:08x}:{desc.AdapterLuid.LowPart:08x}'
                 attached = False
+                displays = []
                 output_index = 0
                 while True:
                     output = C.c_void_p()
@@ -57,14 +58,26 @@ def enumerate_adapters():
                     try:
                         info = OutputDesc()
                         if method(output, 7, W.LONG, C.POINTER(OutputDesc))(output, C.byref(info)) >= 0:
-                            attached = attached or bool(info.AttachedToDesktop)
+                            if bool(info.AttachedToDesktop):
+                                attached = True
+                                raw_name = str(info.DeviceName or '').replace('\\\\.\\', '').strip()
+                                rect = info.DesktopCoordinates
+                                width = rect.right - rect.left
+                                height = rect.bottom - rect.top
+                                if raw_name and width > 0 and height > 0:
+                                    displays.append(f'{raw_name} ({width}×{height})')
+                                elif raw_name:
+                                    displays.append(raw_name)
+                                else:
+                                    displays.append(f'Display {len(displays) + 1}')
                     finally:
                         release(output)
                     output_index += 1
                 rows.append(dict(index=index, uuid='DXGI-' + luid, dxgi_luid=luid,
                     name=desc.Description, vendor=vendor, pci_bus_id='', driver_mode='WDDM',
                     pending_driver_mode='WDDM', is_tcc=False, tcc_supported=False if vendor != 'NVIDIA' else None,
-                    display_active=attached, vram_total_mib=desc.DedicatedVideoMemory // 1048576,
+                    display_active=attached, display_count=len(displays), display_names=displays,
+                    vram_total_mib=desc.DedicatedVideoMemory // 1048576,
                     vram_free_mib=None, vram_used_mib=None, vram_used_pct=None,
                     temp_c=None, load_percent=None, nvlink_active=False, nvlink_links=0))
             finally:
