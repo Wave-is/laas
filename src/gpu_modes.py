@@ -1,6 +1,8 @@
 """Independent hardware and model operations with verified state transitions."""
 from datetime import datetime, timezone
+import logging
 import threading
+import time
 from pathlib import Path
 from .config import config
 from .profile_storage import profile_storage
@@ -24,6 +26,7 @@ class ProfileExecutionManager:
         self.engine = LlamaSwapEngine()
         self.rollback_plan = []
     def log(self, message):
+        logging.getLogger(__name__).info('GPU mode: %s', message)
         self.last_switch_log.append(datetime.now(timezone.utc).isoformat() + ' ' + message)
         self.last_switch_log = self.last_switch_log[-200:]
     def get_current_topology(self):
@@ -233,7 +236,7 @@ class ProfileExecutionManager:
         self.state = 'SWITCHING'
         self.log('Applying ' + str(plan))
         if use_service:
-            response = gpu_service_client.apply_driver_mode_plan(plan, timeout_ms=45000+15000*len(plan))
+            response = gpu_service_client.apply_driver_mode_plan(plan, timeout_ms=60000+30000*len(plan))
         else:
             # No service: one UAC prompt for this switch only.
             from .services.elevated_switch import apply_plan_elevated
@@ -241,15 +244,42 @@ class ProfileExecutionManager:
             response = apply_plan_elevated(plan, timeout_ms=60000+15000*len(plan))
         hardware.reinit()
         verified = topology_engine.discover_live(force=True, authoritative=True)
+        def _plan_matches(top_snap):
+            for entry in plan:
+                device = top_snap.get_device_by_uuid(entry['gpu_stable_id'])
+                if device is None or device.driver_mode != entry['target_mode'] or device.pending_driver_mode != entry['target_mode']:
+                    return False, device, entry
+            return True, None, None
+        msg_low = str(response.get('Message', '')).lower()
+        timeout_markers = (
+            'timeout',
+            'timed out',
+            tr('Служба GPU не ответила вовремя; обновите состояние оборудования перед повтором').lower(),
+            tr('Служба GPU разорвала соединение').lower(),
+        )
+        if (
+            not response.get('Success')
+            and not response.get('RebootRequired')
+            and not response.get('Cancelled')
+            and any(tok in msg_low for tok in timeout_markers)
+        ):
+            self.log('Helper returned timeout/disconnect; verifying driver state for up to 20s')
+            matched, _, _ = _plan_matches(verified)
+            deadline = time.monotonic() + 20.0
+            while not matched and time.monotonic() < deadline:
+                time.sleep(2.0)
+                verified = topology_engine.discover_live(force=True, authoritative=True)
+                matched, _, _ = _plan_matches(verified)
+            if matched:
+                self.log('Driver state matched target plan after helper timeout')
+                response['Success'] = True
         if response.get('RebootRequired'):
             response['Message'] = tr('Драйвер применит новые режимы только после перезагрузки Windows.')
         if response.get('Success'):
-            for entry in plan:
-                device = verified.get_device_by_uuid(entry['gpu_stable_id'])
-                if device is None or device.driver_mode != entry['target_mode'] or device.pending_driver_mode != entry['target_mode']:
-                    response = {'Success': False, 'Message': tr('Драйвер не подтвердил новый режим для {gpu}: ожидался {mode}.',
-                        gpu=device.name if device else entry['gpu_stable_id'], mode=entry['target_mode'])}
-                    break
+            matched, device, entry = _plan_matches(verified)
+            if not matched:
+                response = {'Success': False, 'Message': tr('Драйвер не подтвердил новый режим для {gpu}: ожидался {mode}.',
+                    gpu=device.name if device else entry['gpu_stable_id'], mode=entry['target_mode'])}
         if response.get('Success'):
             matched_profile = gpu_profile_id or self.current_quick_mode(verified)
             if matched_profile:

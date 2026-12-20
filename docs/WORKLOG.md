@@ -1,5 +1,23 @@
 # Work log
 
+## 2026-12-20 — Устранение deadlock NVML и таймаута `LocalAgentGpuModeHelper` при переключении GPU (`v0.2.0-beta.43`)
+
+1. **Причины зависания «Переключение режимов GPU...»**:
+   - **Deadlock in-process `nvml.dll`**: во время переключения `src/ui/pages/hardware.py` продолжал вызывать `gpu_details.refresh()` → `gpu_details.query_via_nvml()` из потока опроса без блокировки `hardware._lock` и без паузы при `gpu_mode_manager.state == 'SWITCHING'`, тогда как `_execute_plan()` вызывал `hardware.reinit()` → `nvmlShutdown()` + `nvmlInit_v2()` сразу после перезагрузки драйвера `nvidia-smi -dm`. На Windows это намертво блокировало `nvml.dll` и оставляло `state = 'SWITCHING'` до перезапуска.
+   - **Таймаут 10 с в `LocalAgentGpuModeHelper.cs`**: `RunSmi()` обрывал `nvidia-smi -dm` через 10 с, хотя реальное переключение RTX A5000 занимало ~17 с (`16:28:14` → `16:28:31`), а `gpu_mode_manager.log()` не писал сообщения в `station.log`.
+
+2. **Исправления**:
+   - `src/hardware.py`: добавлен флаг `_nvml_stale`; `reinit()` и обработчик противоречий NVML больше не вызывают `nvmlShutdown()`/`_init_nvml()`, а помечают NVML устаревшим (`_nvml_stale = True`, `_prefer_smi_until = +30 с`) с переходом на чистый out-of-process `nvidia-smi`. Несогласие NVML с `_auth_modes` также выставляет `_nvml_stale = True`.
+   - `src/gpu_details.py`: `query_via_nvml()` пропускает опрос при `_nvml_stale` или активном `_prefer_smi_until` и берёт `hardware._lock`.
+   - `src/ui/pages/hardware.py`: пропуск `gpu_details.refresh()` во время `gpu_mode_manager.state == 'SWITCHING'`.
+   - `src/services/LocalAgentGpuModeHelper.cs`: таймаут `RunSmi(..., timeoutMs)` увеличен до `45000` мс для `-dm`, окно верификации — до `45` с.
+   - `src/gpu_modes.py`: добавлено логирование в Python-логгер, увеличен клиентский таймаут `60000 + 30000 * len(plan)` мс и добавлена 20-секундная повторная сверка состояния драйвера через авторитетный `nvidia-smi` после таймаута/обрыва службы (использованы переводимые маркеры `tr(...)` для совместимости с `test_i18n.py`).
+   - `tests/test_gpu_modes_reliability.py`, `tests/test_gpu_cli_and_skill.py`: обновлены и добавлены регрессионные тесты (включая проверку отсутствия `nvmlShutdown`, пропуск NVML при `_nvml_stale`, восстановление после таймаута helper и изоляцию от запущенной `seppia`).
+
+3. **Проверки**:
+   - `354 passed in 109.77s` (`pytest`), `10` проверок протокола C# helper.
+   - `dist\LocalAgentAIStation\LocalAgentAIStation.exe --doctor`: exit `0`, `version: 0.2.0-beta.43`, GPU 0 `WDDM` (`U3277WB 3840×2160`), GPU 1 `TCC`, Intel UHD 770 `2` монитора (`P185FPC 1080×1920 ↻270°` ×2).
+
 ## 2026-12-20 — Вкладка «Экраны» (CCD-профили), постоянная сверка TCC/WDDM и движки `v0.8.1`/`b13545`/`v285` (`v0.2.0-beta.42`)
 
 1. **Движки**:

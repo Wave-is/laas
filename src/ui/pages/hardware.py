@@ -20,7 +20,7 @@ class HardwarePage:
     def _build_hardware(self):
         page = self.page('hardware')
         from ...gpu_details import gpu_details
-        self.poll_hooks.append(lambda *_: gpu_details.refresh() if not config.get('thin_client_mode') else None)
+        self.poll_hooks.append(lambda *_: gpu_details.refresh() if not config.get('thin_client_mode') and gpu_mode_manager.state != 'SWITCHING' else None)
         self.gpu_detail_widgets = {}
         card = self.card(page, tr('Профиль оборудования'), tr('Выберите режимы GPU. Перед переключением появится список изменений, если подтверждение не отключено. При совпадении режимов переключение не выполняется.'))
         row = self.row(card)

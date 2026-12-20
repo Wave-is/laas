@@ -133,14 +133,14 @@ public sealed class LocalAgentGpuModeHelper : ServiceBase {
         public string Pending { get; set; }
         public bool? DisplayActive { get; set; }
     }
-    string RunSmi(string arguments) {
+    string RunSmi(string arguments, int timeoutMs = 10000) {
         var info = new ProcessStartInfo(smi, arguments) { UseShellExecute = false,
             CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
             WorkingDirectory = Path.GetDirectoryName(smi) };
         using (var p = Process.Start(info)) {
             var stdout = p.StandardOutput.ReadToEndAsync();
             var stderr = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(10000)) { p.Kill(); throw new TimeoutException("nvidia-smi timeout"); }
+            if (!p.WaitForExit(timeoutMs)) { p.Kill(); throw new TimeoutException("nvidia-smi timeout"); }
             Task.WaitAll(stdout, stderr);
             if (p.ExitCode != 0) throw new InvalidOperationException("nvidia-smi: " + stderr.Result + stdout.Result);
             return stdout.Result;
@@ -190,10 +190,10 @@ public sealed class LocalAgentGpuModeHelper : ServiceBase {
                 if (cancelled) return new { Success = false, Cancelled = true, Changed = changed, Message = "Switch cancelled; refresh hardware status." };
                 if (entry.Value == "UNCHANGED" || (before[entry.Key].Current == entry.Value && before[entry.Key].Pending == entry.Value)) continue;
                 // Exact UUID and enum are validated above; there is no executable/arguments API.
-                RunSmi("-i " + entry.Key + " -dm " + (entry.Value == "TCC" ? "1" : "0"));
+                RunSmi("-i " + entry.Key + " -dm " + (entry.Value == "TCC" ? "1" : "0"), 45000);
                 changed.Add(entry.Key);
             }
-            var deadline = DateTime.UtcNow.AddSeconds(30);
+            var deadline = DateTime.UtcNow.AddSeconds(45);
             Dictionary<string, Gpu> after = null;
             do {
                 try {

@@ -34,7 +34,8 @@ def test_hardware_engine_falls_back_to_smi_on_contradictory_nvml():
     ):
         rows = eng.query_all_gpus(force=True)
     assert smi_mock.call_count == 1
-    assert reinit_mock.call_count == 1
+    assert reinit_mock.call_count == 0
+    assert eng._nvml_stale is True
     assert rows[0]['driver_mode'] == 'WDDM'
     assert rows[0]['display_active'] is True
 
@@ -221,4 +222,78 @@ def test_preview_gpu_plan_reports_multiple_monitors_across_gpus():
     assert preview['DisplayGpus'][0]['display_names'] == ['DISPLAY1 (2560×1440)', 'DISPLAY2 (1920×1080)']
     assert preview['DisplayGpus'][1]['vendor'] == 'Intel'
     assert preview['DisplayGpus'][1]['display_names'] == ['DISPLAY3 (1920×1080)']
+
+
+def test_reinit_does_not_call_nvml_shutdown():
+    import threading
+    from unittest.mock import MagicMock
+    eng = HardwareEngine.__new__(HardwareEngine)
+    eng._lock = threading.RLock()
+    eng._cache = []
+    eng._cache_at = 100.0
+    eng._auth_modes_at = 100.0
+    eng._dxgi_cache_at = 100.0
+    eng._prefer_smi_until = 0.0
+    eng._nvml_stale = False
+    eng.last_error = None
+    eng.is_available = True
+    eng.nvml = MagicMock()
+
+    with patch.object(eng, '_init_nvml') as init_mock:
+        eng.reinit()
+    assert eng.nvml.nvmlShutdown.call_count == 0
+    assert init_mock.call_count == 0
+    assert eng._nvml_stale is True
+    assert eng._cache_at == 0
+    assert eng._auth_modes_at == 0.0
+    assert eng._dxgi_cache_at == 0.0
+
+
+def test_gpu_details_skips_nvml_when_stale():
+    from src import gpu_details
+    from src.hardware import hardware
+    prev = getattr(hardware, '_nvml_stale', False)
+    hardware._nvml_stale = True
+    try:
+        assert gpu_details.query_via_nvml() is None
+    finally:
+        hardware._nvml_stale = prev
+
+
+def test_execute_plan_recovers_after_helper_timeout_when_driver_switched():
+    mgr = ProfileExecutionManager()
+    uid = 'GPU-00000000-0000-0000-0000-000000000001'
+    before = HardwareTopology(devices=[
+        GpuDeviceInfo(
+            index=0, uuid=uid, pci_bus_id='00000000:01:00.0', name='NVIDIA RTX A5000',
+            vendor='NVIDIA', driver_mode='TCC', pending_driver_mode='TCC',
+            tcc_supported=True, display_active=False,
+        )
+    ])
+    after = HardwareTopology(devices=[
+        GpuDeviceInfo(
+            index=0, uuid=uid, pci_bus_id='00000000:01:00.0', name='NVIDIA RTX A5000',
+            vendor='NVIDIA', driver_mode='WDDM', pending_driver_mode='WDDM',
+            tcc_supported=True, display_active=False,
+        )
+    ])
+    plan = [{'gpu_stable_id': uid, 'target_mode': 'WDDM'}]
+    changes = [{'gpu_stable_id': uid, 'name': 'NVIDIA RTX A5000', 'index': 0,
+                'current_mode': 'TCC', 'pending_mode': 'TCC', 'target_mode': 'WDDM'}]
+
+    with (
+        patch('src.gpu_modes.gpu_service_client.is_service_running', return_value=True),
+        patch('src.gpu_modes.gpu_service_client.apply_driver_mode_plan', return_value={'Success': False, 'Message': 'nvidia-smi timeout'}),
+        patch('src.gpu_modes.supervisor.status', return_value={'running': False}),
+        patch('src.gpu_modes.pm.is_seppia_running', return_value=False),
+        patch('src.gpu_modes.pm.is_llama_swap_running', return_value=False),
+        patch('src.gpu_modes.config.update'),
+        patch('src.gpu_modes.config.set'),
+        patch('src.gpu_modes.hardware.reinit'),
+        patch('src.gpu_modes.topology_engine.discover_live', side_effect=[before, after]),
+        patch('src.gpu_modes.time.sleep'),
+    ):
+        result = mgr._execute_plan(plan, before, changes, gpu_profile_id='gpu-all-wddm')
+    assert result['Success'] is True
+
 

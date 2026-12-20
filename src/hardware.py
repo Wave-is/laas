@@ -71,6 +71,9 @@ class HardwareEngine:
         self._lock = threading.RLock()
         self._cache = []
         self._cache_at = 0
+        self._auth_modes_at = 0.0
+        self._prefer_smi_until = 0.0
+        self._nvml_stale = False
         self.last_error = None
         self._init_nvml()
 
@@ -87,15 +90,11 @@ class HardwareEngine:
 
     def reinit(self):
         with self._lock:
-            if self.nvml:
-                try:
-                    self.nvml.nvmlShutdown()
-                except Exception:
-                    pass
             self._cache_at = 0
-            self._auth_modes_at = 0
-            self._prefer_smi_until = time.monotonic() + 10.0
-            self._init_nvml()
+            self._auth_modes_at = 0.0
+            self._dxgi_cache_at = 0.0
+            self._prefer_smi_until = time.monotonic() + 30.0
+            self._nvml_stale = True
 
     def _query_via_nvml(self):
         if not self.is_available or not self.nvml:
@@ -203,7 +202,11 @@ class HardwareEngine:
     def query_all_gpus(self, force=False, authoritative=False):
         with self._lock:
             now = time.monotonic()
-            prefer_smi = authoritative or (now < getattr(self, '_prefer_smi_until', 0.0))
+            prefer_smi = (
+                authoritative
+                or getattr(self, '_nvml_stale', False)
+                or (now < getattr(self, '_prefer_smi_until', 0.0))
+            )
             if not force and not prefer_smi and now - self._cache_at < 2.0:
                 return [dict(g) for g in self._cache]
             self.last_error = None
@@ -223,14 +226,9 @@ class HardwareEngine:
                     self.last_error = str(exc)
                     rows = []
                     if 'Contradictory NVML state' in self.last_error:
-                        try:
-                            if self.nvml:
-                                self.nvml.nvmlShutdown()
-                        except Exception:
-                            pass
-                        self._auth_modes_at = 0
-                        self._prefer_smi_until = time.monotonic() + 10.0
-                        self._init_nvml()
+                        self._nvml_stale = True
+                        self._auth_modes_at = 0.0
+                        self._prefer_smi_until = time.monotonic() + 30.0
             if not rows and not prefer_smi:
                 try:
                     rows = self._query_via_nvidia_smi()
@@ -255,6 +253,8 @@ class HardwareEngine:
                     uid = (row.get('uuid') or '').upper()
                     if uid in auth_modes:
                         mode, pending, disp = auth_modes[uid]
+                        if row.get('driver_mode') in ('WDDM', 'TCC') and mode in ('WDDM', 'TCC') and row['driver_mode'] != mode:
+                            self._nvml_stale = True
                         row['driver_mode'] = mode
                         row['pending_driver_mode'] = pending
                         row['is_tcc'] = (mode == 'TCC')

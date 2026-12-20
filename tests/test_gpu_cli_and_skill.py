@@ -71,6 +71,8 @@ def test_set_gpu_mode_single_card_tcc_and_back_to_wddm(monkeypatch):
     monkeypatch.setattr('src.gpu_modes.topology_engine.discover_live', lambda force=False, authoritative=False: current_top())
     monkeypatch.setattr('src.gpu_modes.hardware.reinit', lambda: None)
     monkeypatch.setattr('src.gpu_modes.pm.is_llama_swap_running', lambda: False)
+    monkeypatch.setattr('src.gpu_modes.pm.is_seppia_running', lambda *_: False)
+    monkeypatch.setattr('src.gpu_modes.supervisor.status', lambda *_: {'running': False, 'owned': False})
     monkeypatch.setattr('src.gpu_modes.gpu_service_client.is_service_running', lambda: True)
 
     applied_plans = []
