@@ -23,6 +23,7 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.setattr(ui, 'config', cfg)
     monkeypatch.setattr(modes, 'profile_storage', SimpleNamespace(get_gpu_profile=lambda id: profile))
     monkeypatch.setattr(manager, 'get_current_topology', lambda: top)
+    monkeypatch.setattr(modes.topology_engine, 'discover_live', lambda force=False, authoritative=False: top)
     monkeypatch.setattr(ui, 'gpu_mode_manager', manager)
     service = Mock()
     service.is_service_running.side_effect = AssertionError('Unexpected driver service access')
