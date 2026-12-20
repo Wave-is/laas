@@ -1169,7 +1169,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         from .pages.model_dialogs import ModelDialog
         ModelDialog(self, profile=model, on_saved=self._on_model_profile_saved)
 
-    def _on_model_profile_saved(self):
+    def _on_model_profile_saved(self, *_args):
         model_ids = [id for id, m in profile_storage.model_profiles.items() if id != 'none' and m.status != 'disabled']
         if hasattr(self, 'model_combo') and self.model_combo.winfo_exists():
             current = self.model_combo.get()

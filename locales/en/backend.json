@@ -61,6 +61,8 @@
   "CUDA P2P не подтверждён. Допускается fallback transport, если его поддерживает runtime.": "CUDA P2P is not confirmed. A fallback transport is allowed if the runtime supports it.",
   "Недостаточно свободной RAM даже для весов модели.": "Not enough free RAM even for the model weights.",
   "{gpu}: недостаточно свободной VRAM ({free} MiB).": "{gpu}: not enough free VRAM ({free} MiB).",
+  "GPU {idx} ({gpu}): свободно {free} MiB (профиль рекомендует {req} MiB) — seppia адаптирует память через --vram-budget/--embed-host.": "GPU {idx} ({gpu}): {free} MiB free (profile recommends {req} MiB) — seppia will adapt memory via --vram-budget/--embed-host.",
+  "GPU {idx} ({gpu}): недостаточно свободной VRAM ({free} из {req} MiB).": "GPU {idx} ({gpu}): not enough free VRAM ({free} of {req} MiB).",
   "Свободной VRAM недостаточно даже для файла весов; KV-кэш требует дополнительной памяти.": "Free VRAM is not enough even for the weights file; the KV cache needs additional memory.",
   "Профиль не задаёт полный бюджет VRAM. Фактическая загрузка и контекст требуют smoke-проверки.": "The profile does not define a full VRAM budget. Actual loading and context need a smoke test.",
   "Tensor split должен содержать положительный вес для каждой выбранной GPU.": "Tensor split must contain a positive weight for each selected GPU.",

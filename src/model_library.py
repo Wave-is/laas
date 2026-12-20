@@ -188,7 +188,8 @@ def gpu_choice(profile):
 
 def apply_gpu_choice(profile, choice):
     if choice == GPU_ONE:
-        profile.gpu_selection_policy = 'largest_vram_gpu'
+        if not (profile.gpu_selection_policy == 'explicit_uuid_list' and profile.explicit_gpu_uuids):
+            profile.gpu_selection_policy = 'largest_vram_gpu'
         profile.min_gpu_count, profile.max_gpu_count, profile.split_mode = 1, 1, 'none'
     else:
         if profile.gpu_selection_policy in ('largest_vram_gpu', ''):

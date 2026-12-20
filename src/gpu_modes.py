@@ -424,7 +424,7 @@ class ProfileExecutionManager:
                 if not auto_start:
                     config.set('selected_model_profile', model.id)
                     return {'Success': True, 'Message': tr('Модель «{name}» выбрана (seppia); сервер не запускался', name=model.name)}
-                started = pm.start_seppia(model)
+                started = pm.start_seppia(model, assigned_gpus=evaluation.assigned_gpus)
                 if not started.get('Success'):
                     config.update({'active_model_profile': 'none', 'active_preset': None})
                     return started

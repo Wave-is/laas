@@ -222,7 +222,7 @@ def resolve_qcache_dir(profile, exe_path=None):
     return fallback
 
 
-def build_seppia_command(profile, executable=None, weights_path=None):
+def build_seppia_command(profile, executable=None, weights_path=None, assigned_gpus=None):
     """Build (argv, env, warnings) for launching seppia.exe from a ModelProfile."""
     exe = find_seppia_executable(executable or getattr(profile, 'seppia_executable', ''))
     if not exe or not exe.is_file():
@@ -241,7 +241,13 @@ def build_seppia_command(profile, executable=None, weights_path=None):
     port = int(getattr(profile, 'seppia_port', 8080) or 8080)
     explicit_uuids = list(getattr(profile, 'explicit_gpu_uuids', None) or [])
     pin_uuids = (getattr(profile, 'gpu_selection_policy', '') == 'explicit_uuid_list') and bool(explicit_uuids)
-    device = 0 if pin_uuids else int(getattr(profile, 'seppia_device', 0) or 0)
+    assigned_uuids = [
+        str(g.uuid)
+        for g in (assigned_gpus or [])
+        if getattr(g, 'vendor', '') == 'NVIDIA' and str(getattr(g, 'uuid', '')).startswith('GPU-')
+    ]
+    pinned_uuids = explicit_uuids if pin_uuids else assigned_uuids
+    device = 0 if pinned_uuids else int(getattr(profile, 'seppia_device', 0) or 0)
     ctx_val = 'auto' if getattr(profile, 'seppia_ctx_auto', False) else str(int(profile.context or 131072))
     kv_quant = (getattr(profile, 'seppia_kv_quant', 'seal2') or 'seal2').strip().lower()
     vram_budget = (getattr(profile, 'seppia_vram_budget', 'auto') or 'auto').strip().lower()
@@ -286,8 +292,8 @@ def build_seppia_command(profile, executable=None, weights_path=None):
         'SEPPIA_QCACHE_DIR': str(qcache),
         'SEPPIA_INDEXER_BUDGET': str(int(getattr(profile, 'seppia_indexer_budget', 1024) or 1024)),
     }
-    if pin_uuids:
-        env['CUDA_VISIBLE_DEVICES'] = ','.join(str(u) for u in explicit_uuids)
+    if pinned_uuids:
+        env['CUDA_VISIBLE_DEVICES'] = ','.join(str(u) for u in pinned_uuids)
     return argv, env, warnings
 
 

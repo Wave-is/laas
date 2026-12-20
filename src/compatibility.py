@@ -86,14 +86,17 @@ class CompatibilityEvaluator:
             unknown.append(tr('Объём VRAM выбранных GPU неизвестен.'))
         elif sum(g.vram_total_mib for g in assigned) < model.min_total_vram_mib:
             errors.append(tr('Недостаточно видеопамяти: требуется {required} MiB.', required=model.min_total_vram_mib))
+        seppia_offload = model.provider_type == 'seppia' and (
+            getattr(model, 'seppia_embed_host', False) or getattr(model, 'seppia_vram_budget', 'off') not in ('', 'off', None)
+        )
         for g in assigned:
             if g.vram_free_mib is None:
                 unknown.append(tr('{gpu}: свободная VRAM неизвестна.', gpu=g.name))
             elif g.vram_free_mib < model.min_free_vram_per_gpu_mib:
-                errors.append(tr('{gpu}: недостаточно свободной VRAM ({free} MiB).', gpu=g.name, free=g.vram_free_mib))
-        seppia_offload = model.provider_type == 'seppia' and (
-            getattr(model, 'seppia_embed_host', False) or getattr(model, 'seppia_vram_budget', 'off') not in ('', 'off', None)
-        )
+                if seppia_offload and g.vram_free_mib >= 2048:
+                    warnings.append(tr('GPU {idx} ({gpu}): свободно {free} MiB (профиль рекомендует {req} MiB) — seppia адаптирует память через --vram-budget/--embed-host.', idx=g.index, gpu=g.name, free=g.vram_free_mib, req=model.min_free_vram_per_gpu_mib))
+                else:
+                    errors.append(tr('GPU {idx} ({gpu}): недостаточно свободной VRAM ({free} из {req} MiB).', idx=g.index, gpu=g.name, free=g.vram_free_mib, req=model.min_free_vram_per_gpu_mib))
         if assigned and all(g.vram_free_mib is not None for g in assigned):
             if sum(g.vram_free_mib for g in assigned) < model.min_total_vram_mib and not model.cpu_offload and not seppia_offload:
                 errors.append(tr('Недостаточно суммарной свободной VRAM для профиля.'))
@@ -169,7 +172,17 @@ class CompatibilityEvaluator:
             lookup = {g.uuid.lower(): g for g in candidates}
             return [lookup[u.lower()] for u in model.explicit_gpu_uuids if u.lower() in lookup]
         if policy == 'largest_vram_gpu':
-            return sorted(candidates, key=lambda d: d.vram_total_mib or 0, reverse=True)[:1]
+            return sorted(
+                candidates,
+                key=lambda d: (
+                    d.vram_total_mib or 0,
+                    d.uuid.lower() not in graphics,
+                    bool(d.is_tcc),
+                    d.display_active is False,
+                    d.vram_free_mib or 0,
+                ),
+                reverse=True,
+            )[:1]
         if policy == 'exclude_display_gpu':
             return [d for d in candidates if d.display_active is False and d.uuid.lower() not in graphics]
         if policy in ('all_compute_gpus', 'dedicated_compute_only', 'auto'):

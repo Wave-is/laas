@@ -383,4 +383,79 @@ def test_engine_switch_and_station_button_no_flicker_on_poll():
         app.destroy()
 
 
+def test_on_model_profile_saved_accepts_profile_argument():
+    import inspect
+    from src.ui.control_center import ControlCenter
+    sig = inspect.signature(ControlCenter._on_model_profile_saved)
+    params = list(sig.parameters.values())
+    # Must accept (self, profile) as passed by ModelDialog._save()
+    sig.bind(object(), object())
+    assert len(params) >= 2 or any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
+
+
+def test_largest_vram_gpu_prefers_tcc_compute_gpu_over_wddm_display():
+    from src.compatibility import compatibility_evaluator
+    from src.hardware_topology import GpuDeviceInfo, HardwareTopology
+
+    gpu0 = GpuDeviceInfo(
+        index=0, uuid='GPU-00000000-0000-0000-0000-000000000001',
+        name='NVIDIA RTX A5000', vendor='NVIDIA', driver_mode='WDDM',
+        is_tcc=False, display_active=True, vram_total_mib=23028, vram_free_mib=17825,
+    )
+    gpu1 = GpuDeviceInfo(
+        index=1, uuid='GPU-00000000-0000-0000-0000-000000000002',
+        name='NVIDIA RTX A5000', vendor='NVIDIA', driver_mode='TCC',
+        is_tcc=True, display_active=False, vram_total_mib=23028, vram_free_mib=21400,
+    )
+    p = ModelProfile(
+        id='single-seppia', name='Single Seppia', weights_path='test.gguf',
+        provider_type='seppia', backend='cuda', gpu_selection_policy='largest_vram_gpu',
+        min_gpu_count=1, max_gpu_count=1, min_total_vram_mib=21500, min_free_vram_per_gpu_mib=22200,
+        seppia_embed_host=True, seppia_vram_budget='auto',
+    )
+    top = HardwareTopology(devices=[gpu0, gpu1], is_simulated=True)
+    res = compatibility_evaluator.evaluate(p, top)
+    assert [g.uuid for g in res.assigned_gpus] == [gpu1.uuid]
+    assert res.can_run is True
+    assert any('vram-budget' in w or 'embed-host' in w for w in res.warnings)
+
+
+def test_build_seppia_command_pins_assigned_gpu_uuid(tmp_path):
+    from src.hardware_topology import GpuDeviceInfo
+    exe = tmp_path / 'seppia.exe'
+    exe.write_bytes(b'MZ')
+    (tmp_path / 'cublasLt64_13.dll').write_bytes(b'MZ')
+    gguf = tmp_path / 'model.gguf'
+    gguf.write_bytes(b'GGUF')
+
+    gpu1 = GpuDeviceInfo(
+        index=1, uuid='GPU-00641cc0-95f0-9f2f-22d3-bf7412c9e483',
+        name='NVIDIA RTX A5000', vendor='NVIDIA', driver_mode='TCC',
+        is_tcc=True, display_active=False, vram_total_mib=23028, vram_free_mib=21400,
+    )
+    p = ModelProfile(
+        id='single-seppia', name='Single Seppia', weights_path=str(gguf),
+        provider_type='seppia', backend='cuda', gpu_selection_policy='largest_vram_gpu',
+        seppia_device=0, seppia_embed_host=True, seppia_vram_budget='auto',
+    )
+    argv, env, _ = seppia.build_seppia_command(p, executable=exe, weights_path=gguf, assigned_gpus=[gpu1])
+    assert env['CUDA_VISIBLE_DEVICES'] == gpu1.uuid
+    assert argv[argv.index('--device') + 1] == '0'
+
+
+def test_apply_gpu_choice_one_preserves_explicit_uuid_list():
+    from src import model_library
+    p = ModelProfile(
+        id='pinned', name='Pinned', weights_path='test.gguf',
+        gpu_selection_policy='explicit_uuid_list',
+        explicit_gpu_uuids=['GPU-00641cc0-95f0-9f2f-22d3-bf7412c9e483'],
+        min_gpu_count=1, max_gpu_count=1,
+    )
+    model_library.apply_gpu_choice(p, model_library.GPU_ONE)
+    assert p.gpu_selection_policy == 'explicit_uuid_list'
+    assert p.explicit_gpu_uuids == ['GPU-00641cc0-95f0-9f2f-22d3-bf7412c9e483']
+    assert p.max_gpu_count == 1
+
+
+
 

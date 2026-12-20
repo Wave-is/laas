@@ -239,7 +239,7 @@ class ProcessManager:
         return _result(False, tr('Не удалось остановить {server} (PID {pid}): {error}',
             server=model_server.SERVER_TITLE, pid=pid, error=result['message']))
 
-    def start_seppia(self, profile):
+    def start_seppia(self, profile, assigned_gpus=None):
         """Start seppia.exe in background with CREATE_NO_WINDOW and poll GET /v1/models until ready."""
         host = (getattr(profile, 'seppia_host', '127.0.0.1') or '127.0.0.1').strip()
         port = int(getattr(profile, 'seppia_port', 8080) or 8080)
@@ -252,7 +252,7 @@ class ProcessManager:
             if not stopped['Success']:
                 return stopped
         try:
-            argv, env, warnings = build_seppia_command(profile)
+            argv, env, warnings = build_seppia_command(profile, assigned_gpus=assigned_gpus)
         except Exception as exc:
             self._seppia_meta['state'] = 'ERROR'
             return _result(False, str(exc))

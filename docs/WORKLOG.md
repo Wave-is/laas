@@ -1,22 +1,28 @@
 # Work log
 
-## 2026-12-20 — Устранение deadlock NVML и таймаута `LocalAgentGpuModeHelper` при переключении GPU (`v0.2.0-beta.43`)
+## 2026-12-20 — Устранение deadlock NVML, таймаута helper, ошибки сохранения профиля и выбора GPU/VRAM для `seppia` (`v0.2.0-beta.43`)
 
 1. **Причины зависания «Переключение режимов GPU...»**:
    - **Deadlock in-process `nvml.dll`**: во время переключения `src/ui/pages/hardware.py` продолжал вызывать `gpu_details.refresh()` → `gpu_details.query_via_nvml()` из потока опроса без блокировки `hardware._lock` и без паузы при `gpu_mode_manager.state == 'SWITCHING'`, тогда как `_execute_plan()` вызывал `hardware.reinit()` → `nvmlShutdown()` + `nvmlInit_v2()` сразу после перезагрузки драйвера `nvidia-smi -dm`. На Windows это намертво блокировало `nvml.dll` и оставляло `state = 'SWITCHING'` до перезапуска.
    - **Таймаут 10 с в `LocalAgentGpuModeHelper.cs`**: `RunSmi()` обрывал `nvidia-smi -dm` через 10 с, хотя реальное переключение RTX A5000 занимало ~17 с (`16:28:14` → `16:28:31`), а `gpu_mode_manager.log()` не писал сообщения в `station.log`.
 
-2. **Исправления**:
+2. **Исправления сохранения профиля и запуска `seppia`**:
+   - `src/ui/control_center.py`: `_on_model_profile_saved(self, *_args)` теперь принимает аргумент `profile`, передаваемый из `ModelDialog._save()` (устранена ошибка `takes 1 positional argument but 2 were given`).
+   - `src/compatibility.py`: политика `largest_vram_gpu` при равном объёме VRAM теперь предпочитает вычислительную `TCC`-карту без монитора вместо `WDDM`-карты с дисплеем; при активном offload `seppia` (`--embed-host` / `--vram-budget`) нехватка до `min_free_vram_per_gpu_mib` (если свободно ≥ 2048 MiB) выдаёт предупреждение вместо блокирующей ошибки; в сообщения добавлен индекс GPU и требуемый объём (с EN/UK переводами в `locales/{en,uk}/backend.json`).
+   - `src/engines/seppia.py`, `src/process_manager.py`, `src/gpu_modes.py`: `build_seppia_command(..., assigned_gpus=...)` теперь закрепляет выбранную `evaluation.assigned_gpus` через `CUDA_VISIBLE_DEVICES` и `--device 0`.
+   - `src/model_library.py`: `apply_gpu_choice(..., GPU_ONE)` сохраняет `explicit_uuid_list`, если указан список UUID, вместо перезаписи на `largest_vram_gpu`.
+
+3. **Исправления переключения GPU**:
    - `src/hardware.py`: добавлен флаг `_nvml_stale`; `reinit()` и обработчик противоречий NVML больше не вызывают `nvmlShutdown()`/`_init_nvml()`, а помечают NVML устаревшим (`_nvml_stale = True`, `_prefer_smi_until = +30 с`) с переходом на чистый out-of-process `nvidia-smi`. Несогласие NVML с `_auth_modes` также выставляет `_nvml_stale = True`.
    - `src/gpu_details.py`: `query_via_nvml()` пропускает опрос при `_nvml_stale` или активном `_prefer_smi_until` и берёт `hardware._lock`.
    - `src/ui/pages/hardware.py`: пропуск `gpu_details.refresh()` во время `gpu_mode_manager.state == 'SWITCHING'`.
    - `src/services/LocalAgentGpuModeHelper.cs`: таймаут `RunSmi(..., timeoutMs)` увеличен до `45000` мс для `-dm`, окно верификации — до `45` с.
    - `src/gpu_modes.py`: добавлено логирование в Python-логгер, увеличен клиентский таймаут `60000 + 30000 * len(plan)` мс и добавлена 20-секундная повторная сверка состояния драйвера через авторитетный `nvidia-smi` после таймаута/обрыва службы (использованы переводимые маркеры `tr(...)` для совместимости с `test_i18n.py`).
-   - `tests/test_gpu_modes_reliability.py`, `tests/test_gpu_cli_and_skill.py`: обновлены и добавлены регрессионные тесты (включая проверку отсутствия `nvmlShutdown`, пропуск NVML при `_nvml_stale`, восстановление после таймаута helper и изоляцию от запущенной `seppia`).
+   - `tests/test_gpu_modes_reliability.py`, `tests/test_gpu_cli_and_skill.py`, `tests/test_seppia.py`: добавлены регрессионные тесты на все исправления.
 
-3. **Проверки**:
-   - `354 passed in 109.77s` (`pytest`), `10` проверок протокола C# helper.
-   - `dist\LocalAgentAIStation\LocalAgentAIStation.exe --doctor`: exit `0`, `version: 0.2.0-beta.43`, GPU 0 `WDDM` (`U3277WB 3840×2160`), GPU 1 `TCC`, Intel UHD 770 `2` монитора (`P185FPC 1080×1920 ↻270°` ×2).
+4. **Проверки**:
+   - Целевой прогон (`test_seppia.py`, `test_i18n.py`, `test_gpu_modes_reliability.py`, `test_gpu_cli_and_skill.py`): `33 passed in 3.31s`.
+   - Живая read-only проверка `qwen4-35b-a3b-uncensored-single-tcc`: `CAN_RUN: True`, выбирает GPU 1 (`TCC`, `display_active=False`) и выставляет `CUDA_VISIBLE_DEVICES=GPU-00641cc0-95f0-9f2f-22d3-bf7412c9e483` и `--device 0`.
 
 ## 2026-12-20 — Вкладка «Экраны» (CCD-профили), постоянная сверка TCC/WDDM и движки `v0.8.1`/`b13545`/`v285` (`v0.2.0-beta.42`)
 
