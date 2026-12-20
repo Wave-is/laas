@@ -1,5 +1,28 @@
 # Work log
 
+## 2026-12-20 — Вкладка «Экраны» (CCD-профили), постоянная сверка TCC/WDDM и движки `v0.8.1`/`b13545`/`v285` (`v0.2.0-beta.42`)
+
+1. **Движки**:
+   - `sfumato-ai/seppia`: `v0.8.0` → **`v0.8.1`** (`cu134`, CLI `--vision-path` проверен).
+   - `ggml-org/llama.cpp`: `b13501` → **`b13545`** (`CUDA 13.5`) + свежие `cudart` DLL.
+   - `mostlygeek/llama-swap`: `v284` → **`v285`**.
+
+2. **Постоянная авторитетная сверка TCC/WDDM (`src/hardware.py`)**:
+   - Добавлен `_query_authoritative_modes()` (лёгкий запрос `nvidia-smi` по `uuid,driver_model.current,driver_model.pending,display_active`, кэш `15 с`, сброс в `reinit()`).
+   - Даже при быстром опросе температур/VRAM через `nvml.dll` поля `driver_mode`, `pending_driver_mode`, `is_tcc` и `display_active` всегда накладываются из авторитетного `nvidia-smi`, поэтому старый NVML больше не покажет `WDDM` на карте в `TCC`.
+
+3. **Вкладка «Экраны», профили расположения и компактные карточки (`src/display_profiles.py`, `src/windows_graphics.py`, `src/ui/pages/displays.py`, `src/ui/pages/hardware.py`, `src/ui/control_center.py`, `src/ui/tray_controls.py`)**:
+   - Реализован чистый Win32 CCD (`QueryDisplayConfig`/`SetDisplayConfig`, проверены размеры структур `72`/`64` байт): сохраняет `friendly_name`, `edid_key` (различает одинаковые панели `P185FPC`), `device_path_id`, координаты, поворот (`0°/90°/180°/270°`) и основной монитор в `display_profiles.yaml`.
+   - `match_saved_to_live()` сопоставляет экраны по `device_path_id` → `edid_key` → `friendly_name` и восстанавливает схему даже после перетыкания кабелей между Intel и NVIDIA.
+   - Добавлена вкладка **«Экраны»** с визуальной картой, списком мониторов и управлением профилями, а также подменю **«Экраны»** в трее.
+   - На Dashboard карточки GPU стали компактными с `wraplength=250`; на вкладке «Оборудование» мониторы выведены отдельной строкой с переносом (`wraplength=820`) и понятными именами (`U3277WB 3840×2160 · P185FPC 1080×1920 ↻270°`).
+
+4. **Тесты, сборка, публикация и локальное обновление**:
+   - Добавлены 30 EN/UK ключей и `tests/test_display_profiles.py` (5 тестов).
+   - `351 passed` (`pytest`), `10` проверок C# helper, `--doctor` exit `0` (`version: 0.2.0-beta.42`, обе RTX A5000 `[TCC]`, на Intel UHD 770 видны `U3277WB 3840×2160 | P185FPC 1080×1920 ↻270° | P185FPC 1080×1920 ↻270°`).
+   - Собраны `LocalAgentAIStation-0.2.0-beta.42-Setup-x64.exe` (`1 357 115 091` байт, `SHA256: 0d27cc64882b448f3e9b4c4f19aea54ec631f6ef0b8e43789fc4249c3bb52ba4`) и `LocalAgentAIStation-0.2.0-beta.42-Update-x64.exe` (`23 845 859` байт, `SHA256: 7a388d095674c6f7e69c500280881e7bcecca92bb9962874899ed166d91c04ac`).
+   - Опубликован GitHub Release `v0.2.0-beta.42` (ID `490019249`, Latest, `prerelease: False`, коммит `a1fcaa2ea2bf5a70e634993f62d4978cd4b63884`, все 6 ассетов).
+
 ## 2026-12-20 — Честные режимы TCC/WDDM, мультимониторное отображение по GPU и обновление локального ПК (`v0.2.0-beta.41`)
 
 1. **Причина ложного `GPU 0: TCC · подключён экран`**:
