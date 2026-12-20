@@ -20,9 +20,12 @@
    - `src/gpu_modes.py`: добавлено логирование в Python-логгер, увеличен клиентский таймаут `60000 + 30000 * len(plan)` мс и добавлена 20-секундная повторная сверка состояния драйвера через авторитетный `nvidia-smi` после таймаута/обрыва службы (использованы переводимые маркеры `tr(...)` для совместимости с `test_i18n.py`).
    - `tests/test_gpu_modes_reliability.py`, `tests/test_gpu_cli_and_skill.py`, `tests/test_seppia.py`: добавлены регрессионные тесты на все исправления.
 
-4. **Проверки**:
-   - Целевой прогон (`test_seppia.py`, `test_i18n.py`, `test_gpu_modes_reliability.py`, `test_gpu_cli_and_skill.py`): `33 passed in 3.31s`.
+4. **Проверки и публикация**:
+   - Полный прогон: `358 passed in 104.33s` (`pytest`), `10` проверок протокола C# helper.
    - Живая read-only проверка `qwen4-35b-a3b-uncensored-single-tcc`: `CAN_RUN: True`, выбирает GPU 1 (`TCC`, `display_active=False`) и выставляет `CUDA_VISIBLE_DEVICES=GPU-00641cc0-95f0-9f2f-22d3-bf7412c9e483` и `--device 0`.
+   - `dist\LocalAgentAIStation\LocalAgentAIStation.exe --doctor`: exit `0`, `version: 0.2.0-beta.43`, GPU 0 `WDDM` (`U3277WB 3840×2160`, `16100 MiB` свободно), GPU 1 `TCC` (`21138 MiB` свободно), Intel UHD 770 `2` монитора (`P185FPC 1080×1920 ↻270°` ×2).
+   - Собраны `LocalAgentAIStation-0.2.0-beta.43-Setup-x64.exe` (`1 357 093 441` байт, `SHA256: 6194007d6df2dd4e6c2611bf3cf320996675f8e737ffd501ddd5fb20175bed3c`) и `LocalAgentAIStation-0.2.0-beta.43-Update-x64.exe` (`23 846 173` байт, `SHA256: 9896b319401a848d88b72d22efb2acbf8d8a3b2e2ada3b2584179d8164195e88`), `exe_sha256: 82c2ded950d1e18ab04e21997d41ea2ac380e363a19a4d5d4d0b599275486e36`.
+   - Опубликован GitHub Release `v0.2.0-beta.43` (ID `490241954`, Latest, `prerelease: False`, коммит `186c37ecbfbeca3529a663d30922d6026ebe46bb`, все 6 ассетов).
 
 ## 2026-12-20 — Вкладка «Экраны» (CCD-профили), постоянная сверка TCC/WDDM и движки `v0.8.1`/`b13545`/`v285` (`v0.2.0-beta.42`)
 
