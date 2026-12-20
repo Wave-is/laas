@@ -1,5 +1,25 @@
 # Work log
 
+## 2026-12-20 — Честные режимы TCC/WDDM, мультимониторное отображение по GPU и обновление локального ПК (`v0.2.0-beta.41`)
+
+1. **Причина ложного `GPU 0: TCC · подключён экран`**:
+   - Физически по `nvidia-smi` `GPU 0` оставалась в `WDDM`, а `GPU 1` была переведена в `TCC`. Во время живого сброса драйвера WDDM↔TCC фоновый опрос in-process `nvml.dll` временно отдавал противоречивое состояние (`TCC` + `display_active=True`).
+
+2. **Исправления (`src/hardware.py`, `src/hardware_topology.py`, `src/windows_graphics.py`, `src/gpu_modes.py`, `src/ui/`, `installer/Station.iss`)**:
+   - `src/hardware.py`: проверка кода возврата `nvmlDeviceGetUUID`, детекция противоречия (`TCC` + `display_active=True`) с переинициализацией NVML и откатом на свежий `nvidia-smi`, 10-секундное окно авторитетного чтения `nvidia-smi` (`_prefer_smi_until`) после `reinit()`, обновление `_dxgi_cache` каждые 10 с и проброс `display_count`/`display_names` на NVIDIA-карты, стабильная сортировка по `(pci_bus_id, index)`.
+   - `src/windows_graphics.py` & `src/hardware_topology.py`: сбор всех подключённых мониторов (`DISPLAYx (W×H)`) и их количества на каждой видеокарте (NVIDIA, Intel, AMD).
+   - `src/gpu_modes.py`: `authoritative=True` при планировании, выполнении и пост-проверке; защита всех карт с `display_active=True` в `first_wddm_rest_tcc`; добавлено поле `DisplayGpus` в `preview_gpu_plan()`.
+   - `src/ui/control_center.py`, `src/ui/pages/hardware.py`, `src/ui/gpu_confirmation.py`: пауза опроса NVML во время `SWITCHING`; явное цветовое отображение режимов и списка мониторов на каждой карте (включая несколько мониторов на разных картах) на Dashboard, вкладке «Оборудование» и в диалоге подтверждения GPU; немедленное авторитетное обновление UI после переключения.
+   - `installer/Station.iss`: добавлена очистка `{app}\engine` при полной установке (`#ifndef CoreOnly`).
+   - Добавлены EN/UK переводы (`locales/{en,uk}/tray_gpu.json`), `tests/test_gpu_modes_reliability.py` (7 тестов), обновлены моки в `tests/test_gpu_cli_and_skill.py` и `tests/test_gpu_confirmation.py`.
+
+3. **Сборка, публикация и обновление локального ПК**:
+   - Этап 1: сначала на этом ПК выполнена чистая установка `0.2.0-beta.40` (`Setup-x64.exe`), сброшен старый `runtime_dir` (бэкап `station.yaml.bak_pre_beta40`), проверены движки `seppia v0.8.0 (cu134)`, `llama.cpp b13501`, `llama-swap v284`.
+   - Этап 2: `346 passed` (`pytest`), `10` проверок C# helper, `dist/LocalAgentAIStation/LocalAgentAIStation.exe --doctor` exit `0` (`version: 0.2.0-beta.41`, распознаны 3 монитора `DISPLAY5 (2560×1440), DISPLAY6 (864×1536), DISPLAY7 (864×1536)` на `Intel(R) UHD Graphics 770`).
+   - Собраны `LocalAgentAIStation-0.2.0-beta.41-Setup-x64.exe` (`1 356 215 084` байт, `SHA256: a875eb73b4e5d65d5fd83f6b8cece8fd9443e4f85c5b6b8a4d25ebb4ae563271`) и `LocalAgentAIStation-0.2.0-beta.41-Update-x64.exe` (`23 821 391` байт, `SHA256: 883ef45d409410da7c3de735ca413ffe8f0263eb5254025371519f21f15d978b`).
+   - Опубликован GitHub Release `v0.2.0-beta.41` (ID `490007394`, Latest, `prerelease: False`, коммит `f2d430920a3b94fed7fa2c1e3e5373287bf4ac4b`, все 6 ассетов).
+   - Локальный ПК обновлён через `Update-x64.exe` до `0.2.0-beta.41` с сохранением движков `v0.8.0`/`b13501`/`v284` и запущен.
+
 ## 2026-12-19 — Обновление всех движков (`sfumato-ai/seppia v0.8.0`, `llama.cpp b13501`, `llama-swap v284`) и выпуск `v0.2.0-beta.40`
 
 1. **Движки и совместимость**:
