@@ -239,7 +239,9 @@ def build_seppia_command(profile, executable=None, weights_path=None):
 
     host = (getattr(profile, 'seppia_host', '127.0.0.1') or '127.0.0.1').strip()
     port = int(getattr(profile, 'seppia_port', 8080) or 8080)
-    device = int(getattr(profile, 'seppia_device', 0) or 0)
+    explicit_uuids = list(getattr(profile, 'explicit_gpu_uuids', None) or [])
+    pin_uuids = (getattr(profile, 'gpu_selection_policy', '') == 'explicit_uuid_list') and bool(explicit_uuids)
+    device = 0 if pin_uuids else int(getattr(profile, 'seppia_device', 0) or 0)
     ctx_val = 'auto' if getattr(profile, 'seppia_ctx_auto', False) else str(int(profile.context or 131072))
     kv_quant = (getattr(profile, 'seppia_kv_quant', 'seal2') or 'seal2').strip().lower()
     vram_budget = (getattr(profile, 'seppia_vram_budget', 'auto') or 'auto').strip().lower()
@@ -284,6 +286,8 @@ def build_seppia_command(profile, executable=None, weights_path=None):
         'SEPPIA_QCACHE_DIR': str(qcache),
         'SEPPIA_INDEXER_BUDGET': str(int(getattr(profile, 'seppia_indexer_budget', 1024) or 1024)),
     }
+    if pin_uuids:
+        env['CUDA_VISIBLE_DEVICES'] = ','.join(str(u) for u in explicit_uuids)
     return argv, env, warnings
 
 

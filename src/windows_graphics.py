@@ -34,6 +34,12 @@ def enumerate_adapters():
     if create(C.byref(iid), C.byref(factory)) < 0:
         raise RuntimeError(tr('DXGI недоступен: не удалось перечислить видеоадаптеры'))
     rows = []
+    ccd_map = {}
+    try:
+        from .display_profiles import monitors_by_adapter_luid, format_monitor_short
+        ccd_map = monitors_by_adapter_luid()
+    except Exception:
+        format_monitor_short = None
     try:
         index = 0
         while True:
@@ -50,8 +56,12 @@ def enumerate_adapters():
                 luid = f'{desc.AdapterLuid.HighPart & 0xffffffff:08x}:{desc.AdapterLuid.LowPart:08x}'
                 attached = False
                 displays = []
+                ccd_monitors = ccd_map.get(luid) or []
+                if ccd_monitors and format_monitor_short is not None:
+                    attached = True
+                    displays = [format_monitor_short(m) for m in ccd_monitors]
                 output_index = 0
-                while True:
+                while not ccd_monitors:
                     output = C.c_void_p()
                     if method(adapter, 7, W.LONG, W.UINT, C.POINTER(C.c_void_p))(adapter, output_index, C.byref(output)) < 0:
                         break

@@ -93,6 +93,7 @@ class HardwareEngine:
                 except Exception:
                     pass
             self._cache_at = 0
+            self._auth_modes_at = 0
             self._prefer_smi_until = time.monotonic() + 10.0
             self._init_nvml()
 
@@ -185,10 +186,25 @@ class HardwareEngine:
             rows.sort(key=lambda r: (r['pci_bus_id'].lower(), r['index']))
         return rows
 
+    def _query_authoritative_modes(self):
+        """Lightweight nvidia-smi query returning {UUID_UPPER: (mode, pending, display_active)}."""
+        text = run_smi('--query-gpu=uuid,driver_model.current,driver_model.pending,display_active', '--format=csv,noheader,nounits')
+        result = {}
+        for row in csv.reader(text.splitlines(), skipinitialspace=True):
+            if len(row) != 4 or not row[0].strip().startswith('GPU-'):
+                continue
+            uid = row[0].strip().upper()
+            mode = row[1].strip().upper()
+            pending = row[2].strip().upper()
+            disp = {'enabled': True, 'disabled': False}.get(row[3].strip().lower())
+            result[uid] = (mode if mode in ('TCC', 'WDDM') else 'UNKNOWN', pending, disp)
+        return result
+
     def query_all_gpus(self, force=False, authoritative=False):
         with self._lock:
-            prefer_smi = authoritative or (time.monotonic() < getattr(self, '_prefer_smi_until', 0.0))
-            if not force and not prefer_smi and time.monotonic() - self._cache_at < 2.0:
+            now = time.monotonic()
+            prefer_smi = authoritative or (now < getattr(self, '_prefer_smi_until', 0.0))
+            if not force and not prefer_smi and now - self._cache_at < 2.0:
                 return [dict(g) for g in self._cache]
             self.last_error = None
             rows = []
@@ -212,6 +228,7 @@ class HardwareEngine:
                                 self.nvml.nvmlShutdown()
                         except Exception:
                             pass
+                        self._auth_modes_at = 0
                         self._prefer_smi_until = time.monotonic() + 10.0
                         self._init_nvml()
             if not rows and not prefer_smi:
@@ -222,6 +239,29 @@ class HardwareEngine:
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                     self.last_error = str(exc)
                     rows = []
+            # Always overlay authoritative nvidia-smi driver modes (cached 15s) so stale
+            # in-process NVML can never lie about WDDM vs TCC hours after a mode switch.
+            if any(r.get('vendor') == 'NVIDIA' for r in rows) and not prefer_smi:
+                if force or not hasattr(self, '_auth_modes') or (now - getattr(self, '_auth_modes_at', 0.0) > 15.0):
+                    try:
+                        self._auth_modes = self._query_authoritative_modes()
+                        self._auth_modes_at = now
+                    except Exception:
+                        pass
+                auth_modes = getattr(self, '_auth_modes', None) or {}
+                for row in rows:
+                    if row.get('vendor') != 'NVIDIA':
+                        continue
+                    uid = (row.get('uuid') or '').upper()
+                    if uid in auth_modes:
+                        mode, pending, disp = auth_modes[uid]
+                        row['driver_mode'] = mode
+                        row['pending_driver_mode'] = pending
+                        row['is_tcc'] = (mode == 'TCC')
+                        if mode == 'TCC':
+                            row['tcc_supported'] = True
+                        if disp is not None:
+                            row['display_active'] = disp
             if os.name == 'nt':
                 now = time.monotonic()
                 if not hasattr(self, '_dxgi_cache') or force or prefer_smi or (now - getattr(self, '_dxgi_cache_at', 0) > 10.0):

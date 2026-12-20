@@ -112,6 +112,14 @@ class TrayControls:
                     checked=lambda item, m=mode: (config.get('keep_awake_mode') or 'auto') == m)
             for mode, label in keep_awake_modes
         ])
+        from ..display_profiles import display_profile_manager
+        display_profiles = display_profile_manager.list_profiles()
+        display_items = [command(p.get('name', p['id']), 'display_profile', p['id']) for p in display_profiles]
+        display_menu = Menu(
+            *(display_items or [Item(tr('Нет сохранённых схем'), None, enabled=False)]),
+            Menu.SEPARATOR,
+            command(tr('Настроить экраны…'), 'page', 'displays'),
+        )
         return Menu(
             command(tr('Открыть LAAS'), 'page', 'station', default=True),
             Item(lambda item: self._tray_status_text(), None, enabled=False), Menu.SEPARATOR,
@@ -120,6 +128,7 @@ class TrayControls:
             Item(tr('Агенты и интерфейсы'), Menu(*agents)),
             Menu.SEPARATOR, *gpu_entries, Menu.SEPARATOR,
             Item(tr('Службы'), Menu(*services)), Menu.SEPARATOR,
+            Item(tr('Экраны'), display_menu),
             Item(tr('Вид значка'), Menu(*[command(label, 'tray_style', key,
                 checked=lambda item, key=key: config.get('tray_style') == key) for key, label in STYLES.items()])),
             command(tr('Настроить показатели трея…'), 'page', 'settings'),

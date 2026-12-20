@@ -34,6 +34,7 @@ from .agent_controls import AgentControls
 from .startup_controls import StartupControls
 from .pages.models import ModelsPage
 from .pages.hardware import HardwarePage
+from .pages.displays import DisplaysPage
 from .pages.cluster import ClusterPage
 from .pages.monitoring import MonitoringPage
 from .pages.logs import LogsPage
@@ -56,10 +57,10 @@ def result_message(value):
 
 # Stable page ids; titles are translated only for display.
 # Sidebar order. Each id needs a _build_<id>() method (see src/ui/pages) and a title below.
-PAGE_IDS = ('station', 'hardware', 'models', 'cluster', 'agents', 'services', 'monitoring', 'logs', 'startup', 'schedules', 'maintenance', 'settings')
+PAGE_IDS = ('station', 'hardware', 'displays', 'models', 'cluster', 'agents', 'services', 'monitoring', 'logs', 'startup', 'schedules', 'maintenance', 'settings')
 
 def page_title(page_id):
-    return {'station': tr('Станция'), 'hardware': tr('Оборудование'), 'models': tr('Модели'), 'cluster': tr('LLM-кластер'),
+    return {'station': tr('Станция'), 'hardware': tr('Оборудование'), 'displays': tr('Экраны'), 'models': tr('Модели'), 'cluster': tr('LLM-кластер'),
             'agents': tr('Агенты'), 'services': tr('Службы'), 'monitoring': tr('Мониторинг'), 'logs': tr('Журналы'),
             'startup': tr('Автозапуск'), 'schedules': tr('Расписания'), 'maintenance': tr('Обслуживание'),
             'settings': tr('Настройки')}.get(page_id, page_id)
@@ -191,7 +192,7 @@ class EngineSwitch(ctk.CTkFrame):
         if changed:
             self._apply_styles()
 
-class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsPage, SchedulesPage, MaintenancePage, WatchdogSection, FirstRunWizard, AgentControls, StartupControls, ServiceControls, GpuControls, TrayControls, ctk.CTk):
+class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, MonitoringPage, LogsPage, SchedulesPage, MaintenancePage, WatchdogSection, FirstRunWizard, AgentControls, StartupControls, ServiceControls, GpuControls, TrayControls, ctk.CTk):
     def __init__(self, start_minimized=False, no_tray=False, skip_startup=False):
         super().__init__()
         ctk.set_appearance_mode('dark')
@@ -1645,7 +1646,7 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
                 tile.grid(row=index // 3, column=col, sticky='nsew', padx=(0 if col == 0 else 5, 0 if col == 2 else 5), pady=(0, 6))
                 name = d.name.replace('NVIDIA ', '').replace('Intel(R) ', '')
                 ctk.CTkLabel(tile, text=f'{d.index} · {name}', anchor='w', font=('Segoe UI', 12, 'bold'), wraplength=240, height=0).pack(fill='x', padx=14, pady=(8, 0))
-                mode = ctk.CTkLabel(tile, text='', anchor='w', text_color=MUTED, font=('Segoe UI', 11), height=0)
+                mode = ctk.CTkLabel(tile, text='', anchor='w', justify='left', wraplength=250, text_color=MUTED, font=('Segoe UI', 11), height=0)
                 mode.pack(fill='x', padx=14)
                 temp = ctk.CTkLabel(tile, text='', anchor='w', font=('Segoe UI', 16, 'bold'), height=0)
                 temp.pack(fill='x', padx=14, pady=(2, 2))
@@ -1662,8 +1663,8 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             names = list(getattr(d, 'display_names', None) or [])
             disp_count = int(getattr(d, 'display_count', 0) or (len(names) if names else (1 if d.display_active else 0)))
             if d.display_active is True:
-                if names:
-                    shown = ', '.join(names[:2]) + (f' +{len(names) - 2}' if len(names) > 2 else '')
+                if disp_count == 1 and names:
+                    shown = names[0].split(' ')[0]
                 elif disp_count > 1:
                     shown = tr('{count} монитора', count=disp_count)
                 else:
@@ -1844,6 +1845,13 @@ class ControlCenter(ModelsPage, HardwarePage, ClusterPage, MonitoringPage, LogsP
             from ..display_power import schedule_display_off
             if not schedule_display_off() and hasattr(self, 'status_label'):
                 self.status_label.configure(text=tr('Выключение экрана доступно только в Windows.'), text_color=MUTED)
+        elif action == 'display_profile':
+            from ..display_profiles import display_profile_manager
+            res = display_profile_manager.apply_profile(value)
+            if hasattr(self, 'status_label'):
+                self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
+            if res.get('Success') and hasattr(self, '_refresh_displays_page'):
+                self.after(700, self._refresh_displays_page)
         elif getattr(self, 'gpu_dialog', None) and self.gpu_dialog.winfo_exists():
             self.gpu_dialog.lift()
         elif getattr(self, 'service_editor', None) and self.service_editor.winfo_exists():
