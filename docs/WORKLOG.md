@@ -11,6 +11,11 @@
    - `src/ui/control_center.py`: `_set_profile_engine` использует `updated.effective_endpoint`.
    - `tests/test_model_server.py`, `tests/test_seppia.py`: обновлены и добавлены тесты для LAN по умолчанию и переключения на `127.0.0.1`.
 
+2. **Проверки и публикация**:
+   - `359 passed in 117.04s` (`pytest`), `10` проверок C# helper, `--doctor` exit `0` (`version: 0.2.0-beta.44`, `3` GPU).
+   - Собраны `LocalAgentAIStation-0.2.0-beta.44-Setup-x64.exe` (`1 357 114 668` байт, `SHA256: 0df3d4784ebab320ea02e48795214afec2043fe87b32e19333f9434f4b0acd85`) и `LocalAgentAIStation-0.2.0-beta.44-Update-x64.exe` (`23 845 963` байт, `SHA256: e66d845748cd0324054e62dfcdb9595707df8abd036e620d3f0601145f098c3a`), `exe_sha256: ce93310dfb27a6abca0940400b25be95ea7d2c9374d1d9f47b38aec2dd81f340`.
+   - Опубликован GitHub Release `v0.2.0-beta.44` (ID `490812674`, Latest, `prerelease: False`, коммит `84abd6bfe3a7c966f58033ecdc736855f4512ac9`, все 6 ассетов).
+
 ## 2026-12-20 — Устранение deadlock NVML, таймаута helper, ошибки сохранения профиля и выбора GPU/VRAM для `seppia` (`v0.2.0-beta.43`)
 
 1. **Причины зависания «Переключение режимов GPU...»**:
