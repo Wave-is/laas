@@ -1,5 +1,16 @@
 # Work log
 
+## 2026-12-21 — LAN-доступ по умолчанию для `llama.cpp` и `seppia` (`v0.2.0-beta.44`)
+
+1. **Изменения**:
+   - `src/config.py`: значение по умолчанию `llama_swap_lan_access` изменено с `False` на `True` (единый переключатель LAN/local-only для `llama-swap` и `seppia` в «Настройки → Сеть»).
+   - `src/engines/seppia.py`: добавлены `seppia_bind_host(profile)` (возвращает `0.0.0.0` при включённом LAN, `127.0.0.1` при выключенном, сохраняя явно заданный не-loopback IP) и `seppia_local_host(host)` (никогда не возвращает `0.0.0.0`/`::` для локальных HTTP-проверок).
+   - `src/profiles_schema.py`: `effective_endpoint` нормализует `0.0.0.0`/`::` в `127.0.0.1`, чтобы локальные агенты всегда получали рабочий URL `http://127.0.0.1:<port>/v1`.
+   - `src/process_manager.py`: `is_seppia_running`, `seppia_info`, `start_seppia`, `stop_seppia` используют `seppia_bind_host`/`seppia_local_host`; `seppia_info` заполняет `lan_urls`, а `start_seppia` выводит сетевые адреса при запуске.
+   - `src/model_backend.py`: `lan_enabled()` добавлен в `launch_signature()`, чтобы переключение LAN/local-only не воспринималось как «модель уже запущена».
+   - `src/ui/control_center.py`: `_set_profile_engine` использует `updated.effective_endpoint`.
+   - `tests/test_model_server.py`, `tests/test_seppia.py`: обновлены и добавлены тесты для LAN по умолчанию и переключения на `127.0.0.1`.
+
 ## 2026-12-20 — Устранение deadlock NVML, таймаута helper, ошибки сохранения профиля и выбора GPU/VRAM для `seppia` (`v0.2.0-beta.43`)
 
 1. **Причины зависания «Переключение режимов GPU...»**:

@@ -1201,9 +1201,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         updated = deepcopy(profile)
         updated.provider_type = target_engine
         if target_engine == 'seppia':
-            host = (updated.seppia_host or '127.0.0.1').strip()
-            port = int(updated.seppia_port or 8080)
-            updated.endpoint = f'http://{host}:{port}/v1'
+            updated.endpoint = updated.effective_endpoint
         else:
             updated.endpoint = model_server.api_url()
         updated.qualified = False

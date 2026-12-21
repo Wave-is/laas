@@ -89,7 +89,7 @@ def test_build_seppia_command_and_env(tmp_path, monkeypatch):
     assert argv[2] == str(shard1)
     assert '--no-banner' in argv
     assert '--model-id' in argv and argv[argv.index('--model-id') + 1] == 'qwen-seppia'
-    assert '--host' in argv and argv[argv.index('--host') + 1] == '127.0.0.1'
+    assert '--host' in argv and argv[argv.index('--host') + 1] == '0.0.0.0'
     assert '--port' in argv and argv[argv.index('--port') + 1] == '8081'
     assert '--device' in argv and argv[argv.index('--device') + 1] == '1'
     assert '--ctx' in argv and argv[argv.index('--ctx') + 1] == '131072'
@@ -455,6 +455,33 @@ def test_apply_gpu_choice_one_preserves_explicit_uuid_list():
     assert p.gpu_selection_policy == 'explicit_uuid_list'
     assert p.explicit_gpu_uuids == ['GPU-00641cc0-95f0-9f2f-22d3-bf7412c9e483']
     assert p.max_gpu_count == 1
+
+
+def test_seppia_lan_bind_host_and_local_endpoint(monkeypatch):
+    from src import model_server
+    p_default = ModelProfile(
+        id='seppia-lan', name='Seppia LAN', weights_path='test.gguf',
+        provider_type='seppia', seppia_host='127.0.0.1', seppia_port=8080,
+    )
+    monkeypatch.setattr(model_server, 'lan_enabled', lambda: True)
+    assert seppia.seppia_bind_host(p_default) == '0.0.0.0'
+    monkeypatch.setattr(model_server, 'lan_enabled', lambda: False)
+    assert seppia.seppia_bind_host(p_default) == '127.0.0.1'
+
+    p_explicit = ModelProfile(
+        id='seppia-ip', name='Seppia IP', weights_path='test.gguf',
+        provider_type='seppia', seppia_host='192.168.1.22', seppia_port=8080,
+    )
+    assert seppia.seppia_bind_host(p_explicit) == '192.168.1.22'
+
+    p_wildcard = ModelProfile(
+        id='seppia-wc', name='Seppia WC', weights_path='test.gguf',
+        provider_type='seppia', seppia_host='0.0.0.0', seppia_port=8080,
+    )
+    assert p_wildcard.effective_endpoint == 'http://127.0.0.1:8080/v1'
+    assert seppia.seppia_local_host('0.0.0.0') == '127.0.0.1'
+    assert seppia.seppia_local_host('::') == '127.0.0.1'
+
 
 
 

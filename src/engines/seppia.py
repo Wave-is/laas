@@ -222,6 +222,22 @@ def resolve_qcache_dir(profile, exe_path=None):
     return fallback
 
 
+def seppia_bind_host(profile) -> str:
+    """Bind address for seppia.exe: follows global LAN access toggle (0.0.0.0 when LAN enabled, 127.0.0.1 when local-only)."""
+    raw = (getattr(profile, 'seppia_host', '') or '').strip()
+    if raw and raw not in ('127.0.0.1', 'localhost', '::1', '0.0.0.0', '::'):
+        return raw
+    return '0.0.0.0' if model_server.lan_enabled() else '127.0.0.1'
+
+
+def seppia_local_host(host=None) -> str:
+    """Connectable loopback host for local HTTP checks and local agents (never 0.0.0.0/::)."""
+    h = (host or '127.0.0.1').strip()
+    if h in ('0.0.0.0', '::', '', '::1'):
+        return '127.0.0.1'
+    return h
+
+
 def build_seppia_command(profile, executable=None, weights_path=None, assigned_gpus=None):
     """Build (argv, env, warnings) for launching seppia.exe from a ModelProfile."""
     exe = find_seppia_executable(executable or getattr(profile, 'seppia_executable', ''))
@@ -237,7 +253,7 @@ def build_seppia_command(profile, executable=None, weights_path=None, assigned_g
     drafter = (getattr(profile, 'seppia_drafter', 'none') or 'none').strip().lower()
     drafter_dir = validate_drafter(drafter, getattr(profile, 'seppia_drafter_path', ''))
 
-    host = (getattr(profile, 'seppia_host', '127.0.0.1') or '127.0.0.1').strip()
+    host = seppia_bind_host(profile)
     port = int(getattr(profile, 'seppia_port', 8080) or 8080)
     explicit_uuids = list(getattr(profile, 'explicit_gpu_uuids', None) or [])
     pin_uuids = (getattr(profile, 'gpu_selection_policy', '') == 'explicit_uuid_list') and bool(explicit_uuids)

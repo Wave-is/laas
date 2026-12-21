@@ -40,8 +40,11 @@ def test_relative_model_paths_use_models_folder(tmp_path, monkeypatch):
     assert ms.resolve_model_file(absolute) == absolute
 
 
-def test_network_access_is_opt_in(tmp_path, monkeypatch):
+def test_network_access_defaults_on_and_can_switch_local(tmp_path, monkeypatch):
     cfg = use_config(monkeypatch, tmp_path)
+    assert ms.listen_address() == '0.0.0.0:9292'
+    assert ms.api_url() == 'http://127.0.0.1:9292/v1'
+    cfg.set('llama_swap_lan_access', False)
     assert ms.listen_address() == '127.0.0.1:9292' and ms.lan_urls() == []
     cfg.set('llama_swap_lan_access', True)
     assert ms.listen_address() == '0.0.0.0:9292'

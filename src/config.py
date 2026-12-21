@@ -30,7 +30,7 @@ DEFAULT_SETTINGS = {
     'monitoring_alert_threshold_c': 90,
     # runtime_dir holds llama.cpp and llama-swap; explicit executables override the search there.
     'workspace': '', 'last_agent_folder': '', 'runtime_dir': '', 'models_dir': '',
-    'logs_dir': '', 'llama_swap_lan_access': False,
+    'logs_dir': '', 'llama_swap_lan_access': True,
     'llama_swap_executable': '', 'llama_server_executable': '',
     'cluster_nodes': None, 'cluster_poll_interval_sec': 30.0,
     'cluster_refresh_mode': '30s',

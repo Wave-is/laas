@@ -155,6 +155,8 @@ class ModelProfile:
     def effective_endpoint(self) -> str:
         if self.provider_type == 'seppia':
             host = (self.seppia_host or '127.0.0.1').strip()
+            if host in ('0.0.0.0', '::', '', '::1'):
+                host = '127.0.0.1'
             port = int(self.seppia_port or 8080)
             return f"http://{host}:{port}/v1"
         return self.endpoint

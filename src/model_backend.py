@@ -6,7 +6,7 @@ import subprocess
 from .storage import atomic_write, read_document
 from .paths import data_dir
 from .compatibility import compatibility_evaluator
-from .model_server import api_key, resolve_model_file
+from .model_server import api_key, lan_enabled, resolve_model_file
 from .gguf import read_gguf_cached
 from .i18n import tr
 
@@ -22,6 +22,7 @@ def launch_signature(model, hardware_profile, executable, topology):
         'seppia_temperature', 'seppia_top_p', 'seppia_qcache_dir', 'seppia_indexer_budget')
     values = {key: getattr(model, key, None) for key in fields}
     values['api_key'] = api_key()
+    values['lan_access'] = lan_enabled()
     values['hardware'] = hardware_profile.to_dict() if hardware_profile else None
     values['devices'] = [(d.uuid, d.driver_mode) for d in topology.devices]
     for key, value in [('weights', resolve_model_file(model.weights_path)), ('projector', resolve_model_file(model.mmproj_path)), ('server', executable)]:
