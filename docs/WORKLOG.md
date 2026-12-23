@@ -10,6 +10,11 @@
    - `ggml-org/llama.cpp`: `b13545` → **`b13644`** (`CUDA 13.5`) + свежие `cudart` DLL.
    - `mostlygeek/llama-swap`: `v285` → **`v286`**.
 
+3. **Проверки и публикация**:
+   - `359 passed in 111.96s` (`pytest`), `10` проверок C# helper, `--doctor` exit `0` (`version: 0.2.0-beta.45`, `3` GPU).
+   - Собраны `LocalAgentAIStation-0.2.0-beta.45-Setup-x64.exe` (`1 382 488 816` байт, `SHA256: 3a7b98f0f8a910179899b550aa52c830c4ef528685cc3ec4b06431df0e826d14`) и `LocalAgentAIStation-0.2.0-beta.45-Update-x64.exe` (`23 845 968` байт, `SHA256: 39229727709551b9ff99c2adfc0daef8067dc384c03c9bc34c93e294cd4d19f4`), `exe_sha256: 4dcbf9d87813fcd0b902b12d2355e03f19d17540be0013a83b380fd7acf6e8e3`.
+   - Опубликован GitHub Release `v0.2.0-beta.45` (ID `494227489`, Latest, `prerelease: False`, коммит `8dacb20a91a4b019e5c47ec289c77bad4ce9cad3`, все 6 ассетов).
+
 ## 2026-12-21 — LAN-доступ по умолчанию для `llama.cpp` и `seppia` (`v0.2.0-beta.44`)
 
 1. **Изменения**:

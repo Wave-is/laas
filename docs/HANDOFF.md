@@ -2,9 +2,9 @@
 
 ## Текущая работа — обновление движков `seppia v0.8.3`, `llama.cpp b13644`, `llama-swap v286` (`v0.2.0-beta.45`, 2026-12-23)
 - **Цель**: Обновить движки на этом ПК и в автономном релизе на GitHub до актуальных версий (`sfumato-ai/seppia v0.8.3 cu134` для устранения `invalid_logits` и багов Qwen4/DFlash2/SealKV/VMM, `ggml-org/llama.cpp b13644 CUDA 13.5`, `mostlygeek/llama-swap v286`).
-- **Этап**: Движки загружены в `D:\AI\QWEN_LOCAL_STACK_2026`; выполняется сборка и публикация `v0.2.0-beta.45`.
-- **Следующий конкретный шаг**: Завершить `build_installer.ps1`, проверить `--doctor`, опубликовать `v0.2.0-beta.45` как Latest на GitHub и выполнить полную установку `Setup-x64.exe` на этом ПК (чтобы обновить `{app}\engine\`).
-- **Критерий завершения**: Полный `pytest` и `10` проверок C# helper пройдены, релиз `v0.2.0-beta.45` опубликован как Latest (`prerelease: False`) с 6 ассетами, локальный ПК работает на `0.2.0-beta.45` с новыми движками.
+- **Этап**: Завершено. Релиз `v0.2.0-beta.45` (коммит `8dacb20a91a4b019e5c47ec289c77bad4ce9cad3`, Release ID `494227489`) опубликован на GitHub как Latest (`prerelease: False`): https://github.com/Wave-is/laas/releases/tag/v0.2.0-beta.45.
+- **Следующий конкретный шаг**: Запустить профиль `qwen4-35b-a3b-uncensored-single-tcc` на `seppia v0.8.3` и убедиться в отсутствии `invalid_logits` на длинном контексте (при повторении — сменить `seppia_kv_quant` с `seal2` на `seal4`/`fp8`).
+- **Критерий завершения**: `359 passed` (`pytest`), `10` проверок C# helper, `--doctor` exit `0` (`version: 0.2.0-beta.45`, `3` GPU), собраны `LocalAgentAIStation-0.2.0-beta.45-Setup-x64.exe` (`1 382 488 816` байт, `SHA256: 3a7b98f0f8a910179899b550aa52c830c4ef528685cc3ec4b06431df0e826d14`) и `LocalAgentAIStation-0.2.0-beta.45-Update-x64.exe` (`23 845 968` байт, `SHA256: 39229727709551b9ff99c2adfc0daef8067dc384c03c9bc34c93e294cd4d19f4`), `exe_sha256: 4dcbf9d87813fcd0b902b12d2355e03f19d17540be0013a83b380fd7acf6e8e3`, все 6 ассетов загружены, локальный ПК обновлён полным `Setup-x64.exe`.
 
 ## История — LAN-доступ по умолчанию для `llama.cpp` и `seppia` с переключателем local-only (`v0.2.0-beta.44`, 2026-12-21)
 - **Цель**: Сделать доступ по локальной сети включённым по умолчанию для обоих движков (`llama-swap` и `seppia`) с возможностью переключения обратно в режим «только этот ПК» (`127.0.0.1`) одним флажком в «Настройки → Сеть».
