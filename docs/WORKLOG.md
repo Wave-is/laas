@@ -1,5 +1,15 @@
 # Work log
 
+## 2026-12-23 — Обновление движков `seppia v0.8.3`, `llama.cpp b13644`, `llama-swap v286` (`v0.2.0-beta.45`)
+
+1. **Причина**:
+   - В `service-seppia.log` на `seppia v0.8.1` зафиксированы 2 падения `generation failed: invalid_logits` (на `prompt=209023` сразу после `kv-grow`/`moe-cache` и на `prompt=87359` с `seal2` + `dflash2`). В `sfumato-ai/seppia v0.8.3` (и `v0.8.2`) исправлены ошибки Qwen4/DFlash2/SealKV/VMM/`pruned_unembed`.
+
+2. **Обновлённые движки**:
+   - `sfumato-ai/seppia`: `v0.8.1` → **`v0.8.3`** (`cu134`).
+   - `ggml-org/llama.cpp`: `b13545` → **`b13644`** (`CUDA 13.5`) + свежие `cudart` DLL.
+   - `mostlygeek/llama-swap`: `v285` → **`v286`**.
+
 ## 2026-12-21 — LAN-доступ по умолчанию для `llama.cpp` и `seppia` (`v0.2.0-beta.44`)
 
 1. **Изменения**:

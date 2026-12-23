@@ -66,21 +66,20 @@ def main():
         'name': f'Local Agent AI Station {VERSION}',
         'body': (
             '### English\n'
-            '- **LAN Access Enabled by Default for Both `llama.cpp` (`llama-swap`) and `seppia`**:\n'
-            '  - `llama_swap_lan_access` now defaults to `true` and controls both engines from **Settings → Network** (uncheck to switch both back to local-only `127.0.0.1`).\n'
-            '  - `seppia_bind_host()` binds `0.0.0.0` when LAN is enabled and `127.0.0.1` when local-only (preserving any explicit non-loopback IP), while local health checks and agent endpoints (`effective_endpoint`) always use `127.0.0.1`.\n'
-            '  - `seppia_info()` now populates `lan_urls` and startup notifications display reachable network URLs.\n'
-            '  - `launch_signature()` now includes the LAN toggle so toggling LAN vs local-only properly restarts the server.\n\n'
+            '- **Latest Inference Engines (Bundled in Full `Setup-x64.exe`)**:\n'
+            '  - **seppia**: upgraded from `v0.8.1` to **`sfumato-ai/seppia v0.8.3` (`cu134`)** — includes upstream fixes for Qwen4, DFlash2, SealKV checkpoints, elastic VMM `kv-grow`, MoE cache, and `pruned_unembed` head stability (addressing `invalid_logits` errors on long contexts).\n'
+            '  - **llama.cpp**: upgraded from `b13545` to **`b13644` (`CUDA 13.5`)** + matching `cudart` DLLs.\n'
+            '  - **llama-swap**: upgraded from `v285` to **`v286`**.\n\n'
             '### Русский\n'
-            '- **Доступ по локальной сети включён по умолчанию для `llama.cpp` (`llama-swap`) и `seppia`**:\n'
-            '  - Настройка `llama_swap_lan_access` теперь по умолчанию `true` и управляет обоими движками из **«Настройки → Сеть»** (снимите галочку, чтобы перевести оба на `127.0.0.1` — только этот ПК).\n'
-            '  - `seppia` слушает `0.0.0.0` при включённой локалке и `127.0.0.1` в локальном режиме (явно указанный IP сохраняется), а локальные проверки и `effective_endpoint` для агентов всегда используют `127.0.0.1`.\n'
-            '  - `seppia_info()` теперь заполняет `lan_urls` и показывает доступные адреса сети при запуске.\n'
-            '  - `launch_signature()` учитывает флаг LAN, поэтому переключение режима корректно перезапускает сервер.\n\n'
+            '- **Актуальные движки (входят в полный `Setup-x64.exe`)**:\n'
+            '  - **seppia**: обновлена с `v0.8.1` до **`sfumato-ai/seppia v0.8.3` (`cu134`)** — содержит исправления Qwen4, DFlash2, чекпойнтов SealKV, эластичного VMM `kv-grow`, MoE-кэша и ядра `pruned_unembed` (в том числе для устранения `invalid_logits` на длинном контексте).\n'
+            '  - **llama.cpp**: обновлена с `b13545` до **`b13644` (`CUDA 13.5`)** + свежие `cudart` DLL.\n'
+            '  - **llama-swap**: обновлена с `v285` до **`v286`**.\n\n'
             '### Українська\n'
-            '- **Доступ по локальній мережі увімкнено за замовчуванням для `llama.cpp` (`llama-swap`) і `seppia`**:\n'
-            '  - Єдиний перемикач у **«Налаштування → Мережа»** (`llama_swap_lan_access`, за замовчуванням `true`) перемикає обидва рушії між `0.0.0.0` (локальна мережа) і `127.0.0.1` (лише цей ПК).\n'
-            '  - Локальні перевірки та `effective_endpoint` для агентів завжди використовують `127.0.0.1`, а `seppia_info()` тепер повертає `lan_urls`.'
+            '- **Актуальні рушії (входять до повного `Setup-x64.exe`)**:\n'
+            '  - **seppia**: оновлено з `v0.8.1` до **`sfumato-ai/seppia v0.8.3` (`cu134`)** — виправлення Qwen4, DFlash2, SealKV, VMM `kv-grow`, MoE-кешу та `pruned_unembed`.\n'
+            '  - **llama.cpp**: оновлено з `b13545` до **`b13644` (`CUDA 13.5`)** + свіжі `cudart` DLL.\n'
+            '  - **llama-swap**: оновлено з `v285` до **`v286`**.'
         ),
         'draft': False,
         'prerelease': False,
