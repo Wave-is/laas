@@ -67,6 +67,7 @@ def test_dialog_signatures():
 
 
 def test_strata_provider_model_backend():
+    import pytest
     from src.model_backend import build_model_entry
     from src.profiles_schema import ModelProfile
     from src.hardware_topology import GpuDeviceInfo
@@ -76,13 +77,13 @@ def test_strata_provider_model_backend():
         name='Flash-Next Strata',
         weights_path='fake.gguf',
         provider_type='strata',
-        startup_key='C:/AI/Strata/strata.json',
+        strata_config='C:/AI/Strata/strata.json',
+        strata_port=9393,
         backend='cuda'
     )
     dev = GpuDeviceInfo(index=0, name='A5000', uuid='GPU-123', vram_total_mib=24576, vram_free_mib=24000)
-    entry = build_model_entry(model, [dev], executable='nonexistent.exe')
-    assert 'strata' in entry['cmd']
-    assert 'CUDA_VISIBLE_DEVICES=GPU-123' in entry['env']
-    assert entry['proxy'] == 'http://127.0.0.1:${PORT}'
+    with pytest.raises(ValueError, match='llama-swap'):
+        build_model_entry(model, [dev], executable='nonexistent.exe')
     assert model.backend_model_id == 'flash-next'
+    assert model.effective_endpoint == 'http://127.0.0.1:9393/v1'
 
