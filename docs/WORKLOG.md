@@ -16,6 +16,7 @@
    - `Update-x64.exe`: `23 889 886` байт (`SHA256: a700611ddc8c7910063ccc252726bfa41a3e4de89e1efd8c32310245299e17d6`).
    - `exe_sha256: 7c7be9ff3645f2efecb79d12e2092b97c374f8b9bc9c07777c67165397d01392`.
    - Локальная установка обновлена через `Update-x64.exe` (`UPDATER_EXIT=0`), запущен PID `52308` (`ProductVersion: 0.2.0-beta.49`).
+   - Отправлены коммиты `09c8f37..ddd951b` в `origin/main` и опубликован GitHub Release `v0.2.0-beta.49` (ID `498645886`, Latest, `prerelease: False`, все 6 ассетов).
 
 ## 2026-12-26 — Универсальная интеграция движка Strata (`v0.2.0-beta.48`)
 
