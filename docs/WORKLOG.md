@@ -1,5 +1,16 @@
 # Work log
 
+## 2026-12-26 — Надёжное гашение экрана (`SendMessageTimeoutW`) и резервный возврат мониторов (`v0.2.0-beta.47`)
+
+1. **Диагностика**:
+   - Проверка live CCD и `display_last_multi.yaml` показала, что «Отключить вторичные мониторы» фактически сработало в `14:52:06` (оставлен только `U3277WB DISPLAY9`, 2 боковых `P185FPC` отключены и сохранены).
+   - «Погасить экран» не срабатывало на Windows 11, потому что `PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2)` с задержкой `0.45s` игнорируется DWM или мгновенно перебивается закрытием меню/движением мыши.
+
+2. **Исправления**:
+   - `src/display_power.py`: переход на `SendMessageTimeoutW(..., SMTO_ABORTIFHUNG, 500, byref(result))` и увеличение задержки по умолчанию с `0.45s` до `0.85s`.
+   - `src/display_profiles.py`: добавлен резервный `_activate_all_available_paths()` через `QDC_ALL_PATHS` для `restore_all_monitors()` и `_apply_monitor_list()` на случай, если `SDC_TOPOLOGY_EXTEND` оставляет только 1 активный путь.
+   - `src/ui/control_center.py`: ошибки действий с мониторами из свёрнутого трея теперь показываются через `self.notify(...)`.
+
 ## 2026-12-26 — Переименование в «Мониторы», выбор основного и отключение вторичных мониторов (`v0.2.0-beta.46`)
 
 1. **Изменения**:

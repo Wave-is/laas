@@ -10,6 +10,7 @@ HWND_BROADCAST = 0xFFFF
 WM_SYSCOMMAND = 0x0112
 SC_MONITORPOWER = 0xF170
 MONITOR_OFF = 2
+SMTO_ABORTIFHUNG = 0x0002
 
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
@@ -44,14 +45,27 @@ def _default_post_message():
     from ctypes import wintypes
 
     user32 = ctypes.windll.user32
-    fn = user32.PostMessageW
-    fn.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    fn.restype = wintypes.BOOL
-    return fn
+    fn = user32.SendMessageTimeoutW
+    fn.argtypes = [
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+        wintypes.UINT,
+        wintypes.UINT,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    fn.restype = ctypes.c_ssize_t
+
+    def _send(hwnd, msg, wparam, lparam):
+        result = ctypes.c_size_t(0)
+        return bool(fn(hwnd, msg, wparam, lparam, SMTO_ABORTIFHUNG, 500, ctypes.byref(result)))
+
+    return _send
 
 
 def turn_off_display_now(post_message=None) -> bool:
-    """Send SC_MONITORPOWER (MONITOR_OFF) asynchronously via PostMessageW."""
+    """Send SC_MONITORPOWER (MONITOR_OFF) via bounded SendMessageTimeoutW."""
     if post_message is None and sys.platform != 'win32':
         return False
     try:
@@ -62,7 +76,7 @@ def turn_off_display_now(post_message=None) -> bool:
         return False
 
 
-def schedule_display_off(delay_sec: float = 0.45, *, post_message=None, spawn=None) -> bool:
+def schedule_display_off(delay_sec: float = 0.85, *, post_message=None, spawn=None) -> bool:
     """Turn off the display after a brief delay so menu close / mouse release won't wake it."""
     if post_message is None and sys.platform != 'win32':
         return False

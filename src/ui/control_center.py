@@ -1843,32 +1843,20 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
             from ..display_power import schedule_display_off
             if not schedule_display_off() and hasattr(self, 'status_label'):
                 self.status_label.configure(text=tr('Выключение экрана доступно только в Windows.'), text_color=MUTED)
-        elif action == 'display_profile':
+        elif action in ('display_profile', 'display_only_primary', 'display_restore_all', 'display_set_primary'):
             from ..display_profiles import display_profile_manager
-            res = display_profile_manager.apply_profile(value)
+            if action == 'display_profile':
+                res = display_profile_manager.apply_profile(value)
+            elif action == 'display_only_primary':
+                res = display_profile_manager.disable_secondary_monitors()
+            elif action == 'display_restore_all':
+                res = display_profile_manager.restore_all_monitors()
+            else:
+                res = display_profile_manager.set_primary_monitor(value)
             if hasattr(self, 'status_label'):
                 self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
-            if res.get('Success') and hasattr(self, '_refresh_displays_page'):
-                self.after(700, self._refresh_displays_page)
-        elif action == 'display_only_primary':
-            from ..display_profiles import display_profile_manager
-            res = display_profile_manager.disable_secondary_monitors()
-            if hasattr(self, 'status_label'):
-                self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
-            if res.get('Success') and hasattr(self, '_refresh_displays_page'):
-                self.after(700, self._refresh_displays_page)
-        elif action == 'display_restore_all':
-            from ..display_profiles import display_profile_manager
-            res = display_profile_manager.restore_all_monitors()
-            if hasattr(self, 'status_label'):
-                self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
-            if res.get('Success') and hasattr(self, '_refresh_displays_page'):
-                self.after(700, self._refresh_displays_page)
-        elif action == 'display_set_primary':
-            from ..display_profiles import display_profile_manager
-            res = display_profile_manager.set_primary_monitor(value)
-            if hasattr(self, 'status_label'):
-                self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
+            if not res.get('Success') and self.state() == 'withdrawn':
+                self.notify(res.get('Message', ''), 'LAAS')
             if res.get('Success') and hasattr(self, '_refresh_displays_page'):
                 self.after(700, self._refresh_displays_page)
         elif getattr(self, 'gpu_dialog', None) and self.gpu_dialog.winfo_exists():

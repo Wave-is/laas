@@ -20,11 +20,13 @@ log = logging.getLogger(__name__)
 PROFILES_FILE = data_dir() / 'config' / 'display_profiles.yaml'
 LAST_MULTI_FILE = data_dir() / 'config' / 'display_last_multi.yaml'
 
+QDC_ALL_PATHS = 1
 QDC_ONLY_ACTIVE_PATHS = 2
 DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1
 DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2
 DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE = 1
 DISPLAYCONFIG_PATH_ACTIVE = 0x00000001
+DISPLAYCONFIG_PATH_MODE_IDX_INVALID = 0xFFFFFFFF
 
 SDC_TOPOLOGY_EXTEND = 0x00000004
 SDC_VALIDATE = 0x00000040
@@ -316,6 +318,51 @@ def _find_monitor_index(live: List[dict], key: Optional[str]) -> Optional[int]:
     return None
 
 
+def _activate_all_available_paths() -> int:
+    """Fallback: explicitly activate one available CCD path per connected monitor target."""
+    if os.name != 'nt':
+        return 0
+    u32 = C.windll.user32
+    np, nm = W.UINT(), W.UINT()
+    if u32.GetDisplayConfigBufferSizes(QDC_ALL_PATHS, C.byref(np), C.byref(nm)) != 0:
+        return 0
+    paths = (DisplayConfigPathInfo * np.value)()
+    modes = (DisplayConfigModeInfo * nm.value)()
+    if u32.QueryDisplayConfig(QDC_ALL_PATHS, C.byref(np), paths, C.byref(nm), modes, None) != 0:
+        return 0
+    seen_targets = set()
+    next_source_by_adapter: Dict[str, int] = {}
+    selected: List[DisplayConfigPathInfo] = []
+    for i in range(np.value):
+        p = paths[i]
+        if not p.targetInfo.targetAvailable:
+            continue
+        luid = _luid_str(p.sourceInfo.adapterId)
+        tgt_key = (luid, int(p.targetInfo.id))
+        if tgt_key in seen_targets:
+            continue
+        seen_targets.add(tgt_key)
+        copy = DisplayConfigPathInfo()
+        C.memmove(C.byref(copy), C.byref(p), C.sizeof(DisplayConfigPathInfo))
+        src_id = next_source_by_adapter.get(luid, 0)
+        next_source_by_adapter[luid] = src_id + 1
+        copy.sourceInfo.id = src_id
+        copy.sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID
+        copy.targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID
+        copy.flags |= DISPLAYCONFIG_PATH_ACTIVE
+        selected.append(copy)
+    if not selected:
+        return 0
+    out_paths = (DisplayConfigPathInfo * len(selected))()
+    for i, item in enumerate(selected):
+        C.memmove(C.byref(out_paths[i]), C.byref(item), C.sizeof(DisplayConfigPathInfo))
+    rc = u32.SetDisplayConfig(
+        len(selected), out_paths, 0, None,
+        SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE,
+    )
+    return len(selected) if rc == 0 else 0
+
+
 class DisplayProfileManager:
     """Persist and apply named Windows monitor layout/orientation profiles."""
 
@@ -383,7 +430,11 @@ class DisplayProfileManager:
         if len(live) < len(saved_monitors):
             ext_rc = u32.SetDisplayConfig(0, None, 0, None, SDC_APPLY | SDC_TOPOLOGY_EXTEND)
             if ext_rc == 0:
-                time.sleep(0.5)
+                time.sleep(0.8)
+                u32, np, paths, nm, modes = _query_raw_ccd()
+                live = [_read_path_entry(u32, paths[i], modes, nm.value) for i in range(np.value)]
+            if len(live) < len(saved_monitors) and _activate_all_available_paths() > 0:
+                time.sleep(0.8)
                 u32, np, paths, nm, modes = _query_raw_ccd()
                 live = [_read_path_entry(u32, paths[i], modes, nm.value) for i in range(np.value)]
         pairs = match_saved_to_live(saved_monitors, live)
@@ -559,12 +610,21 @@ class DisplayProfileManager:
         try:
             u32 = C.windll.user32
             ext_rc = u32.SetDisplayConfig(0, None, 0, None, SDC_APPLY | SDC_TOPOLOGY_EXTEND)
-            if ext_rc != 0:
-                return {'Success': False, 'Message': tr('Не удалось включить все мониторы (код {code}).', code=ext_rc)}
+            time.sleep(0.8)
+            try:
+                _u, _np, _paths, _nm, _modes = _query_raw_ccd()
+                active_count = int(_np.value)
+            except Exception:
+                active_count = 0
+            if ext_rc != 0 or active_count <= 1:
+                activated = _activate_all_available_paths()
+                if activated > 0:
+                    time.sleep(0.8)
+                elif ext_rc != 0:
+                    return {'Success': False, 'Message': tr('Не удалось включить все мониторы (код {code}).', code=ext_rc)}
             snapshot = read_document(self.last_multi_path, {})
             saved_monitors = snapshot.get('monitors') if isinstance(snapshot, dict) else None
             if saved_monitors:
-                time.sleep(0.5)
                 restored = self._apply_monitor_list(saved_monitors, tr('предыдущая схема'))
                 if restored.get('Success'):
                     return {
