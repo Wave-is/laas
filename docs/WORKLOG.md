@@ -10,8 +10,12 @@
    - `locales/en/engine_ota.json`, `locales/uk/engine_ota.json`: добавлены 31 EN/UK перевод.
    - `tests/test_engine_ota.py`: тесты `pick_strata`, `check_updates` по всем 4 движкам, `EngineUpdateManager` и настроек `config`.
 
-2. **Проверки**:
-   - `tests/test_engine_ota.py`, `tests/test_maintenance.py`, `tests/test_autonomous_upgrades.py`, `tests/test_i18n.py`, `tests/test_strata.py`: `31 passed in 4.03s`.
+2. **Проверки, сборка и установка**:
+   - `372 passed in 106.22s` (`pytest`, включая `31` таргетированный тест), `10` проверок C# helper, `--doctor` exit `0` (`version: 0.2.0-beta.49`, `3` GPU).
+   - `Setup-x64.exe`: `1 382 518 436` байт (`SHA256: f79f3366af4f2780ada378c3c6302442766b69834841628238cd37fd5a484aeb`).
+   - `Update-x64.exe`: `23 889 886` байт (`SHA256: a700611ddc8c7910063ccc252726bfa41a3e4de89e1efd8c32310245299e17d6`).
+   - `exe_sha256: 7c7be9ff3645f2efecb79d12e2092b97c374f8b9bc9c07777c67165397d01392`.
+   - Локальная установка обновлена через `Update-x64.exe` (`UPDATER_EXIT=0`), запущен PID `52308` (`ProductVersion: 0.2.0-beta.49`).
 
 ## 2026-12-26 — Универсальная интеграция движка Strata (`v0.2.0-beta.48`)
 
