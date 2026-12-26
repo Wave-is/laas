@@ -1,5 +1,18 @@
 # Work log
 
+## 2026-12-26 — Единый OTA-менеджер движков (`v0.2.0-beta.49`)
+
+1. **Что сделано**:
+   - `src/engine_updates.py`: добавлена поддержка `Strata` (`Niko1221/Strata`, `pick_strata()`, `install_strata()` через официальный подписанный `install.ps1`), флаг `installed`/`can_install` для всех 4 компонентов, подсказка `cuda_major_hint` для установки на чистый NVIDIA ПК, безопасная установка отдельных компонентов без обязательного наличия `llama.cpp`/`llama-swap`, и потокобезопасный синглтон `EngineUpdateManager` (`engine_update_manager`) с состояниями `IDLE`/`CHECKING`/`AVAILABLE`/`INSTALLING`/`DONE`/`ERROR`.
+   - `src/config.py`: добавлены `engine_update_check: True` и `engine_update_interval_hours: 12`.
+   - `src/ui/control_center.py`: добавлена фоновая проверка обновлений движков через 25 с после старта (и далее по таймеру) и кнопка-бейдж **`⚡ Движки (N)`** / **`⏳ Движки X%`** в сайдбаре (ведёт в «Обслуживание»).
+   - `src/ui/pages/maintenance.py`: карточка «Движки (OTA-обновление и установка)» со строками для `llama.cpp`, `llama-swap`, `seppia`, `Strata`, кнопками **«Установить» / «Обновить» / «✓ Актуально»**, прогресс-баром, **«Обновить все»**, переключателем автопроверки, ссылкой на релизы Strata и исправлением ключей `'runtime_dir'`/`'labels'` в `_rollback_engine()`.
+   - `locales/en/engine_ota.json`, `locales/uk/engine_ota.json`: добавлены 31 EN/UK перевод.
+   - `tests/test_engine_ota.py`: тесты `pick_strata`, `check_updates` по всем 4 движкам, `EngineUpdateManager` и настроек `config`.
+
+2. **Проверки**:
+   - `tests/test_engine_ota.py`, `tests/test_maintenance.py`, `tests/test_autonomous_upgrades.py`, `tests/test_i18n.py`, `tests/test_strata.py`: `31 passed in 4.03s`.
+
 ## 2026-12-26 — Универсальная интеграция движка Strata (`v0.2.0-beta.48`)
 
 1. **Живой smoke-тест Strata `v0.2.44` (build `0.1.96`) на свободных GPU (2× RTX A5000 WDDM)**:

@@ -26,6 +26,7 @@ from ..shared_services import shared_services
 from ..branding import mark_image
 from ..i18n import LANGUAGES, current_language, tr
 from ..app_updates import update_manager, UpdateState
+from ..engine_updates import engine_update_manager, EngineUpdateState
 from .update_dialog import UpdateDialog
 from .tray_controls import TrayControls
 from .gpu_confirmation import GpuControls
@@ -278,6 +279,10 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         update_manager.subscribe(self._on_app_update_event)
         if config.get('app_update_check', True):
             self.after(15000, self._initial_update_check)
+        self._last_engine_update_check = time.time()
+        engine_update_manager.subscribe(self._on_engine_update_event)
+        if config.get('engine_update_check', True):
+            self.after(25000, self._initial_engine_update_check)
         if config.get('global_hotkeys_enabled', True):
             self._setup_global_hotkeys(True)
         if not config.get('first_run_completed') and not config.get('models_dir') and not no_tray and not start_minimized:
@@ -314,6 +319,11 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
             sidebar, text='', fg_color=ACCENT, text_color=BG,
             hover_color='#71e2c2', font=('Segoe UI', 10, 'bold'), height=30, corner_radius=6,
             command=self._on_sidebar_update_clicked
+        )
+        self.sidebar_engine_update_btn = ctk.CTkButton(
+            sidebar, text='', fg_color='#f59e0b', text_color='#111827',
+            hover_color='#fbbf24', font=('Segoe UI', 10, 'bold'), height=30, corner_radius=6,
+            command=lambda: self.show_page('maintenance')
         )
 
     def _on_app_update_event(self, state, data):
@@ -366,6 +376,36 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         if not self.stop_event.is_set() and config.get('app_update_check', True):
             self._last_update_check = time.time()
             update_manager.check_updates(background=True)
+
+    def _on_engine_update_event(self, state, data):
+        try:
+            if not self.stop_event.is_set():
+                self.call_in_ui(lambda s=state, d=data: self._handle_engine_update_state_change(s, d))
+        except Exception:
+            pass
+
+    def _handle_engine_update_state_change(self, state, data):
+        if not hasattr(self, 'sidebar_engine_update_btn') or not self.sidebar_engine_update_btn.winfo_exists():
+            return
+        avail = data.get('available_updates') or {}
+        if state == EngineUpdateState.AVAILABLE and avail:
+            self.sidebar_engine_update_btn.configure(
+                text=tr('⚡ Движки ({count})', count=len(avail)),
+                fg_color='#f59e0b', hover_color='#fbbf24', text_color='#111827', state='normal')
+            self.sidebar_engine_update_btn.pack(side='bottom', fill='x', padx=14, pady=(0, 6))
+        elif state == EngineUpdateState.INSTALLING:
+            pct = int(float(data.get('progress', 0.0)) * 100)
+            self.sidebar_engine_update_btn.configure(
+                text=tr('⏳ Движки {pct}%', pct=pct),
+                fg_color='#2563eb', hover_color='#1d4ed8', text_color='#ffffff', state='normal')
+            self.sidebar_engine_update_btn.pack(side='bottom', fill='x', padx=14, pady=(0, 6))
+        else:
+            self.sidebar_engine_update_btn.pack_forget()
+
+    def _initial_engine_update_check(self):
+        if not self.stop_event.is_set() and config.get('engine_update_check', True):
+            self._last_engine_update_check = time.time()
+            engine_update_manager.check_updates(background=True)
 
     def page(self, name):
         page = ctk.CTkScrollableFrame(self.body, fg_color=BG, corner_radius=0)
@@ -1356,6 +1396,12 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
                     if now - self._last_update_check > interval:
                         self._last_update_check = now
                         update_manager.check_updates(background=True)
+                if config.get('engine_update_check', True):
+                    eng_interval = max(1, int(config.get('engine_update_interval_hours', 12))) * 3600
+                    now = time.time()
+                    if now - self._last_engine_update_check > eng_interval:
+                        self._last_engine_update_check = now
+                        engine_update_manager.check_updates(background=True)
             except Exception as exc:
                 if self.events.qsize() < 2:
                     self.events.put(('poll_error', str(exc), None))
@@ -1974,6 +2020,9 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         update_manager.unsubscribe(self._on_app_update_event)
         if hasattr(self, '_on_station_update_event'):
             update_manager.unsubscribe(self._on_station_update_event)
+        engine_update_manager.unsubscribe(self._on_engine_update_event)
+        if hasattr(self, '_on_maintenance_engine_event'):
+            engine_update_manager.unsubscribe(self._on_maintenance_engine_event)
         self.startup_cancel.set()
         self.stop_event.set()
         if getattr(self, '_hotkeys', None) is not None:

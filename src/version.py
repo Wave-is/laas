@@ -1,6 +1,6 @@
 """Release version: the application, Windows metadata and installer share this file."""
-VERSION = '0.2.0-beta.48'
-WINDOWS_VERSION = (0, 2, 0, 48)
+VERSION = '0.2.0-beta.49'
+WINDOWS_VERSION = (0, 2, 0, 49)
 
 
 

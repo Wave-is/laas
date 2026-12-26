@@ -8,10 +8,13 @@ selected through the ``runtime_dir`` setting. A running model server is never re
 """
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 import urllib.request
 import zipfile
 from datetime import datetime
@@ -21,15 +24,26 @@ from .i18n import tr
 from .paths import data_dir
 from .version import VERSION
 
+log = logging.getLogger(__name__)
+
 LLAMA = 'llama.cpp'
 SWAP = 'llama-swap'
 SEPPIA = 'seppia'
-REPOS = {LLAMA: 'ggml-org/llama.cpp', SWAP: 'mostlygeek/llama-swap', SEPPIA: 'sfumato-ai/seppia'}
+STRATA = 'strata'
+ALL_COMPONENTS = (LLAMA, SWAP, SEPPIA, STRATA)
+REPOS = {
+    LLAMA: 'ggml-org/llama.cpp',
+    SWAP: 'mostlygeek/llama-swap',
+    SEPPIA: 'sfumato-ai/seppia',
+    STRATA: 'Niko1221/Strata',
+}
 RELEASES_PAGE = {
     LLAMA: 'https://github.com/ggml-org/llama.cpp/releases',
     SWAP: 'https://github.com/mostlygeek/llama-swap/releases',
     SEPPIA: 'https://github.com/sfumato-ai/seppia/releases',
+    STRATA: 'https://github.com/Niko1221/Strata/releases',
 }
+STRATA_INSTALL_PS1_FALLBACK = 'https://github.com/Niko1221/Strata/releases/latest/download/install.ps1'
 KEEP_VERSIONS = 3
 ACTIVE_MANIFEST = 'laas-engine.json'
 CUDA_DLL = re.compile(r'^(cublas|cublasLt|cudart)64_\d+\.dll$', re.I)
@@ -41,8 +55,14 @@ def engines_dir() -> Path:
 
 
 def exe_name(component):
+    if component == STRATA:
+        return 'strata.cmd' if os.name == 'nt' else 'strata'
     base = 'llama-server' if component == LLAMA else 'seppia' if component == SEPPIA else 'llama-swap'
     return base + ('.exe' if os.name == 'nt' else '')
+
+
+def _has_nvidia():
+    return bool(shutil.which('nvidia-smi'))
 
 
 # ---------------------------------------------------------------- installed versions
@@ -136,17 +156,19 @@ def installed(runner=run_version):
     """Current versions of engine components and where the engine comes from."""
     from . import model_server
     from .engines.seppia import find_seppia_executable
+    from .engines.strata import detect_strata
     result = {'runtime_dir': model_server.runtime_dir(), 'bundled': model_server.bundled_runtime_dir()}
     result['source'] = engine_source(result['runtime_dir'], result['bundled'])
     name, found = model_server.cuda_runtime_status()
     result['cuda_dll'], result['cuda_path'], result['cuda_major'] = name, found, cuda_major(name)
+    result['cuda_major_hint'] = result['cuda_major'] or (13 if _has_nvidia() else None)
     items = (
         (LLAMA, model_server.llama_server_executable()),
         (SWAP, model_server.swap_executable()),
         (SEPPIA, find_seppia_executable()),
     )
     for component, exe in items:
-        row = {'path': exe, 'version': None, 'error': None}
+        row = {'path': exe, 'version': None, 'error': None, 'installed': bool(exe)}
         if exe:
             try:
                 row['version'] = parse_version(component, runner(exe, component))
@@ -155,6 +177,19 @@ def installed(runner=run_version):
             except Exception as exc:
                 row['error'] = str(exc)
         result[component] = row
+    try:
+        s_info = detect_strata()
+        s_exe = Path(s_info['executable']) if s_info.get('executable') else None
+        s_ver = (s_info.get('version') or '').strip()
+        result[STRATA] = {
+            'path': s_exe,
+            'version': {'tag': s_ver, 'label': s_ver} if s_ver else None,
+            'mode': s_info.get('mode', 'none'),
+            'installed': bool(s_info.get('installed')),
+            'error': None,
+        }
+    except Exception as exc:
+        result[STRATA] = {'path': None, 'version': None, 'mode': 'none', 'installed': False, 'error': str(exc)}
     return result
 
 
@@ -242,24 +277,80 @@ def pick_seppia(rows, major=13):
     return None
 
 
+def pick_strata(rows):
+    """Newest non-draft, non-prerelease Strata release with Windows install script and build version."""
+    build_pat = re.compile(r'^strata-(?:control|terminal)-(\d+\.\d+\.\d+)-windows-x86_64\.zip$', re.I)
+    for release in rows:
+        if release.get('draft') or release.get('prerelease'):
+            continue
+        tag = (release.get('tag_name') or '').strip()
+        if not tag:
+            continue
+        assets = release.get('assets') or []
+        build_ver = None
+        ps1_asset = None
+        for asset in assets:
+            name = (asset.get('name') or '')
+            if name.lower() == 'install.ps1':
+                ps1_asset = asset
+            match = build_pat.match(name)
+            if match:
+                build_ver = match.group(1)
+        if not build_ver:
+            build_ver = tag.lstrip('v')
+        label = f'{tag} ({build_ver})' if build_ver != tag.lstrip('v') else tag
+        asset_info = (
+            _asset(ps1_asset)
+            if ps1_asset
+            else {'name': 'install.ps1', 'url': STRATA_INSTALL_PS1_FALLBACK, 'size': None, 'sha256': None}
+        )
+        return {
+            'component': STRATA,
+            'tag': tag,
+            'build_version': build_ver,
+            'label': label,
+            'asset': asset_info,
+            'cudart': None,
+            'page': release.get('html_url') or RELEASES_PAGE[STRATA],
+        }
+    return None
+
+
 def check_updates(current, fetch=fetch_json):
     """``current`` is the result of :func:`installed`. Returns per-component latest release and flags."""
     result = {}
-    for component in (LLAMA, SWAP, SEPPIA):
-        row = {'latest': None, 'update': False, 'error': None}
+    for component in ALL_COMPONENTS:
+        comp_info = current.get(component) or {}
+        is_installed = bool(comp_info.get('installed') if 'installed' in comp_info else comp_info.get('path'))
+        row = {'latest': None, 'update': False, 'installed': is_installed, 'can_install': not is_installed, 'error': None}
+        major = current.get('cuda_major')
+        if major is None and not is_installed:
+            major = current.get('cuda_major_hint')
         try:
             rows = releases(component, fetch)
             if component == LLAMA:
-                row['latest'] = pick_llama(rows, current.get('cuda_major'))
+                row['latest'] = pick_llama(rows, major)
             elif component == SWAP:
                 row['latest'] = pick_swap(rows)
+            elif component == SEPPIA:
+                row['latest'] = pick_seppia(rows, major)
             else:
-                row['latest'] = pick_seppia(rows, current.get('cuda_major'))
+                row['latest'] = pick_strata(rows)
             if not row['latest']:
                 row['error'] = tr('подходящая сборка для Windows не найдена')
             else:
-                version = (current.get(component) or {}).get('version')
-                if component == SEPPIA:
+                version = comp_info.get('version')
+                if component == STRATA:
+                    cur_ver = (version or {}).get('label') or (version or {}).get('tag') or ''
+                    latest_ver = row['latest'].get('build_version') or ''
+                    latest_tag = (row['latest'].get('tag') or '').lstrip('v')
+                    row['update'] = bool(
+                        is_installed
+                        and cur_ver
+                        and cur_ver != latest_ver
+                        and cur_ver.lstrip('v') != latest_tag
+                    )
+                elif component == SEPPIA:
                     cur_tag = (version or {}).get('tag') or (version or {}).get('label')
                     latest_tag = row['latest'].get('tag') or row['latest'].get('label')
                     row['update'] = not cur_tag or latest_tag != cur_tag
@@ -461,6 +552,48 @@ def select_runtime(runtime_dir, explicit=None, update_config=None):
     return changes
 
 
+def install_strata(latest=None, *, opener=urllib.request.urlopen, progress=None, timeout=600, root=None):
+    """Download and run the official signed Strata Terminal installer (install.ps1)."""
+    from .hardware import hidden_options
+    from .engines.strata import detect_strata
+    if os.name != 'nt':
+        raise RuntimeError(tr('Автоустановка Strata сейчас поддерживается только на Windows.'))
+    root = Path(root or engines_dir())
+    downloads = root / 'downloads'
+    downloads.mkdir(parents=True, exist_ok=True)
+    asset = (latest or {}).get('asset') or {
+        'name': 'install.ps1',
+        'url': STRATA_INSTALL_PS1_FALLBACK,
+        'size': None,
+        'sha256': None,
+    }
+    script = downloads / 'strata-install.ps1'
+    if progress:
+        progress('strata-install.ps1', 0, 100)
+    download(asset, script, opener=opener,
+             progress=(lambda done, total: progress('strata-install.ps1', done, total)) if progress else None)
+    if progress:
+        progress('strata', 50, 100)
+    done = subprocess.run(
+        ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
+        capture_output=True, text=True, timeout=timeout, encoding='utf-8', errors='replace',
+        stdin=subprocess.DEVNULL, **hidden_options(),
+    )
+    try:
+        script.unlink()
+    except OSError:
+        pass
+    if done.returncode != 0:
+        detail = ((done.stderr or '') + '\n' + (done.stdout or '')).strip()[-300:]
+        raise RuntimeError(tr('Установка Strata завершилась с ошибкой ({code}): {detail}', code=done.returncode, detail=detail))
+    info = detect_strata()
+    if not info.get('installed'):
+        raise RuntimeError(tr('Установщик Strata завершился, но strata.cmd не найден.'))
+    if progress:
+        progress('strata', 100, 100)
+    return info
+
+
 def install_updates(current, updates, components, *, opener=urllib.request.urlopen, runner=run_version,
                     progress=None, root=None, clock=datetime.now, update_config=None, settings=None):
     """Download, verify, install the chosen components and switch runtime_dir to a new active folder.
@@ -470,6 +603,13 @@ def install_updates(current, updates, components, *, opener=urllib.request.urlop
     """
     root = Path(root or engines_dir())
     downloads = root / 'downloads'
+    strata_result = None
+    if STRATA in components:
+        strata_result = install_strata(latest=(updates.get(STRATA) or {}).get('latest'),
+                                       opener=opener, progress=progress, root=root)
+    core_requested = [c for c in (LLAMA, SWAP, SEPPIA) if c in components]
+    if not core_requested:
+        return Path(strata_result['executable']) if strata_result and strata_result.get('executable') else root
     parts = {}
     for component in (LLAMA, SWAP, SEPPIA):
         latest = (updates.get(component) or {}).get('latest')
@@ -490,13 +630,13 @@ def install_updates(current, updates, components, *, opener=urllib.request.urlop
         else:
             exe = (current.get(component) or {}).get('path')
             if not exe:
-                if component == SEPPIA:
-                    continue
-                raise ValueError(tr('{name} не установлен — установите оба компонента движка', name=component))
+                continue
             version = (current.get(component) or {}).get('version') or {}
             parts[component] = {'folder': Path(exe).parent, 'label': version.get('label')}
+    if not parts:
+        raise ValueError(tr('Нет компонентов движка для установки.'))
     old_server = (current.get(LLAMA) or {}).get('path')
-    if old_server:
+    if old_server and LLAMA in parts:
         parts[LLAMA]['cuda_from'] = Path(old_server).parent
     if settings is None:
         from .config import config
@@ -604,3 +744,216 @@ def _inside(path, folder):
         return True
     except (ValueError, OSError):
         return False
+
+
+# ---------------------------------------------------------------- OTA manager
+
+class EngineUpdateState:
+    IDLE = 'IDLE'
+    CHECKING = 'CHECKING'
+    AVAILABLE = 'AVAILABLE'
+    INSTALLING = 'INSTALLING'
+    DONE = 'DONE'
+    ERROR = 'ERROR'
+
+
+class EngineUpdateManager:
+    """Thread-safe OTA update & 1-click install coordinator for all inference engines."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.state = EngineUpdateState.IDLE
+        self.current = None
+        self.updates = None
+        self.progress = 0.0
+        self.progress_label = ''
+        self.error_message = None
+        self.last_message = ''
+        self.last_checked = 0.0
+        self.active_components = []
+        self._subscribers = []
+
+    def subscribe(self, callback):
+        with self._lock:
+            if callback not in self._subscribers:
+                self._subscribers.append(callback)
+
+    def unsubscribe(self, callback):
+        with self._lock:
+            if callback in self._subscribers:
+                self._subscribers.remove(callback)
+
+    def _compute_maps(self):
+        updates = self.updates or {}
+        available = {
+            c: row for c, row in updates.items()
+            if row.get('installed') and row.get('update') and row.get('latest')
+        }
+        missing = {
+            c: row for c, row in updates.items()
+            if not row.get('installed') and row.get('latest')
+        }
+        return available, missing
+
+    def get_status_dict(self):
+        with self._lock:
+            available, missing = self._compute_maps()
+            return {
+                'state': self.state,
+                'current': self.current,
+                'updates': self.updates,
+                'available_updates': available,
+                'missing_components': missing,
+                'progress': self.progress,
+                'progress_label': self.progress_label,
+                'error': self.error_message,
+                'message': self.last_message,
+                'last_checked': self.last_checked,
+                'active_components': list(self.active_components),
+            }
+
+    def _emit(self):
+        snapshot = self.get_status_dict()
+        state = snapshot['state']
+        with self._lock:
+            callbacks = list(self._subscribers)
+        for cb in callbacks:
+            try:
+                cb(state, snapshot)
+            except Exception:
+                log.exception('Engine update subscriber failed')
+
+    def refresh_installed(self, background=True, runner=run_version):
+        """Read locally installed engine versions without touching the network."""
+        def work():
+            try:
+                cur = installed(runner=runner)
+                with self._lock:
+                    self.current = cur
+                self._emit()
+                return cur
+            except Exception:
+                log.exception('Failed to inspect installed engines')
+                return None
+        if background:
+            t = threading.Thread(target=work, name='laas-engine-scan', daemon=True)
+            t.start()
+            return t
+        return work()
+
+    def check_updates(self, background=True, fetch=fetch_json, runner=run_version):
+        """Check GitHub releases for all 4 engines and update OTA state."""
+        with self._lock:
+            if self.state in (EngineUpdateState.CHECKING, EngineUpdateState.INSTALLING):
+                return None
+            self.state = EngineUpdateState.CHECKING
+            self.error_message = None
+            self.last_message = ''
+        self._emit()
+
+        def work():
+            try:
+                cur = installed(runner=runner)
+                upd = check_updates(cur, fetch=fetch)
+                with self._lock:
+                    self.current = cur
+                    self.updates = upd
+                    self.last_checked = time.time()
+                    avail, _miss = self._compute_maps()
+                    self.state = EngineUpdateState.AVAILABLE if avail else EngineUpdateState.IDLE
+                    if avail:
+                        names = ', '.join(f"{c} {u['latest']['label']}" for c, u in avail.items())
+                        self.last_message = tr('Доступны обновления: {names}', names=names)
+                    else:
+                        self.last_message = tr('Все установленные движки актуальны.')
+                self._emit()
+                return self.get_status_dict()
+            except Exception as exc:
+                with self._lock:
+                    self.state = EngineUpdateState.ERROR
+                    self.error_message = str(exc)
+                self._emit()
+                return self.get_status_dict()
+
+        if background:
+            t = threading.Thread(target=work, name='laas-engine-check', daemon=True)
+            t.start()
+            return t
+        return work()
+
+    def install_components(self, components, background=True, installer=None, fetch=fetch_json, runner=run_version):
+        """Download, verify, and install/update the requested engines."""
+        targets = [c for c in components if c in ALL_COMPONENTS]
+        if not targets:
+            return None
+        with self._lock:
+            if self.state == EngineUpdateState.INSTALLING:
+                return None
+            self.state = EngineUpdateState.INSTALLING
+            self.active_components = list(targets)
+            self.progress = 0.0
+            self.progress_label = ', '.join(targets)
+            self.error_message = None
+            self.last_message = tr('Установка: {names}…', names=', '.join(targets))
+        self._emit()
+
+        def on_progress(name, done, total):
+            frac = (float(done) / float(total)) if total else 0.0
+            with self._lock:
+                self.progress = max(0.0, min(1.0, frac))
+                self.progress_label = f'{name} ({int(self.progress * 100)}%)' if total else str(name)
+            self._emit()
+
+        def work():
+            try:
+                cur = self.current or installed(runner=runner)
+                upd = self.updates
+                if not upd or any(not (upd.get(c) or {}).get('latest') for c in targets):
+                    upd = check_updates(cur, fetch=fetch)
+                    with self._lock:
+                        self.current = cur
+                        self.updates = upd
+                fn = installer or install_updates
+                result_path = fn(cur, upd, targets, progress=on_progress)
+                new_cur = installed(runner=runner)
+                new_upd = {}
+                for comp in ALL_COMPONENTS:
+                    old_row = dict((upd or {}).get(comp) or {})
+                    comp_info = new_cur.get(comp) or {}
+                    is_inst = bool(comp_info.get('installed') if 'installed' in comp_info else comp_info.get('path'))
+                    old_row['installed'] = is_inst
+                    old_row['can_install'] = not is_inst
+                    if comp in targets and is_inst:
+                        old_row['update'] = False
+                    new_upd[comp] = old_row
+                with self._lock:
+                    self.current = new_cur
+                    self.updates = new_upd
+                    self.progress = 1.0
+                    self.progress_label = ''
+                    self.active_components = []
+                    avail, _miss = self._compute_maps()
+                    self.state = EngineUpdateState.AVAILABLE if avail else EngineUpdateState.DONE
+                    self.last_message = tr('Установлено: {names}. Перезапустите сервер моделей при необходимости.',
+                                           names=', '.join(targets))
+                self._emit()
+                return {'Success': True, 'Path': str(result_path), 'Message': self.last_message}
+            except Exception as exc:
+                log.exception('Engine install failed for %s', targets)
+                with self._lock:
+                    self.state = EngineUpdateState.ERROR
+                    self.progress = 0.0
+                    self.progress_label = ''
+                    self.active_components = []
+                    self.error_message = str(exc)
+                self._emit()
+                return {'Success': False, 'Message': str(exc)}
+
+        if background:
+            t = threading.Thread(target=work, name='laas-engine-install', daemon=True)
+            t.start()
+            return t
+        return work()
+
+
+engine_update_manager = EngineUpdateManager()
