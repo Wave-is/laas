@@ -13,6 +13,23 @@
    - `src/process_manager.py`, `src/watchdog.py`, `src/gpu_modes.py`, `src/agents/local_provider.py`: управление жизненным циклом `service:strata`, взаимоисключающая остановка `llama-swap`/`seppia`/`strata` при переключении движка или режима GPU, фикс `host=local_host` в сообщении таймаута `start_seppia`.
    - `src/ui/pages/model_dialogs.py`, `src/ui/pages/models.py`, `src/ui/tray_controls.py`, `src/ui/control_center.py`: 3-позиционный переключатель движка (`llama.cpp` / `seppia` / `Strata`), секция Strata в диалоге модели, кнопка «Добавить (Strata)», статус в Настройках и трее, ссылка на официальные релизы при отсутствии установки.
    - `locales/en/strata.json`, `locales/uk/strata.json`, `tests/test_strata.py`: полная локализация EN/UK и модульные тесты.
+   - `tests/test_model_features.py`: обновлён `test_strata_provider_model_backend` под прямой жизненный цикл Strata (коммит `d4739af`).
+
+3. **Живой тест Qwen 4 35B-A3B (`UD-Q5_K_XL`, 256K) на 2× RTX A5000 через LAAS `ProcessManager.start_strata()`**:
+   - Скачан и проверен подписанный движок `strata-q4-lite 0.1.94 (cuda)` (`562 MB`).
+   - Созданы нулевые NTFS hardlinks в `C:\LLM\models\qwen4-a5000\strata-links\qwen4-heretic-v3-q5\` (исходные файлы Heretic-v3 не изменены).
+   - Подготовлен конфиг `C:\AI\Strata\strata-qwen4-heretic-v3-q5-dual.json` (`gpu: [0, 1]`, `layer_split: auto`, `port: 9393`, `max-context: 262144`).
+   - Все **100% экспертов (10 240 слотов)** поместились целиком в VRAM: `CUDA0` слои `0–19` (`17020 / 23028 MiB`, `5225 MiB` свободно), `CUDA1` слои `20–39` (`17729 / 23028 MiB`, `4515 MiB` свободно).
+   - Старт за **`34.6 s`**, LAN URL: `http://192.168.1.21:9393/v1`, `http://192.168.1.22:9393/v1`.
+   - Скорость: **`122.8 tok/s`** (48 tok, drafts `4/11`) и **`126.1 tok/s`** (256 tok, drafts `20/27`, `112.1 tok/s` end-to-end). Остановка через `pm.stop_strata()` освободила порт и VRAM (`1327 MiB` / `696 MiB`, `0%`).
+
+4. **Сборка, профили и локальная установка `v0.2.0-beta.48`**:
+   - `368 passed in 107.00s` (`pytest`), `10` проверок C# helper, `--doctor` exit `0` (`version: 0.2.0-beta.48`, `3` GPU, P2P `[0, 1]`).
+   - `Setup-x64.exe`: `1 382 502 122` байт (`SHA256: 42e51d32b8f9e9097b0a71508d6d5fd9bd2a906d69d8bd67088e71a06af7ac6c`).
+   - `Update-x64.exe`: `23 873 822` байт (`SHA256: 9c3ee2d260b806f5c20de11d61feebe8a186ba2c93099cd2f12e7070871afca1`).
+   - `exe_sha256: 703943f7d24ef772ec3c574568392ccd0e16563a6cb8b870270489cdb809b839`.
+   - В `model_profiles.yaml` (бэкап `model_profiles.yaml.bak_strata_20261226`) добавлены и валидированы `qwen4-35b-a3b-uncensored-q5-dual-strata` и `qwen3.8-flash-next-coder-iq1m-strata`.
+   - Локальная установка обновлена через `Update-x64.exe` (`UPDATER_EXIT=0`), запущен PID `24216` (`ProductVersion: 0.2.0-beta.48`).
 
 ## 2026-12-26 — Надёжное гашение экрана (`SendMessageTimeoutW`) и резервный возврат мониторов (`v0.2.0-beta.47`)
 
