@@ -130,7 +130,7 @@ class EngineSwitch(ctk.CTkFrame):
         self._value = 'llama.cpp'
         self._state = 'normal'
         self._buttons = {}
-        widths = (('llama.cpp', 88), ('seppia', 78))
+        widths = (('llama.cpp', 82), ('seppia', 68), ('Strata', 66))
         for idx, (label, width) in enumerate(widths):
             btn = ctk.CTkButton(
                 self,
@@ -479,6 +479,10 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
                             and getattr(item, 'provider_type', None) == 'seppia'
                             and 'seppia' not in item.name.lower()):
                         return f'[Seppia] {item.name}'
+                    if (collection is profile_storage.model_profiles and item.id != 'none'
+                            and getattr(item, 'provider_type', None) == 'strata'
+                            and 'strata' not in item.name.lower()):
+                        return f'[Strata] {item.name}'
                     return item.name
             if id in self.controller.adapters:
                 return self.controller.adapters[id].manifest.get('name', id)
@@ -531,7 +535,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         card.grid(row=3, column=0, columnspan=2, sticky='nsew', padx=(0, 5))
 
         ctk.CTkLabel(card, text=tr('Модель и агент'), font=('Segoe UI', 16, 'bold'), anchor='w', height=0).pack(fill='x', padx=18, pady=(10, 2))
-        ctk.CTkLabel(card, text=tr('Выберите модель и движок (llama.cpp через llama-swap или прямой сервер seppia). При смене движка Station сама остановит прежний сервер и освободит GPU.'), text_color=MUTED, wraplength=520, justify='left', anchor='w', height=0).pack(fill='x', padx=18, pady=(0, 6))
+        ctk.CTkLabel(card, text=tr('Выберите модель и движок (llama.cpp через llama-swap, seppia или Strata). При смене движка Station сама остановит прежний сервер и освободит GPU.'), text_color=MUTED, wraplength=520, justify='left', anchor='w', height=0).pack(fill='x', padx=18, pady=(0, 6))
 
         row = self.row(card)
         self.model_combo = self.combo(row, [id for id, m in profile_storage.model_profiles.items() if id != 'none' and m.status != 'disabled'],
@@ -647,7 +651,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
     def _build_services(self):
         page = self.page('services')
         card = self.card(page, model_server.SERVER_TITLE,
-            tr('Station поддерживает два локальных движка: llama-swap (прокси, запускающий llama-server из llama.cpp) и прямой сервер seppia (KV-кэш seal2, --vram-budget, n-gram в pinned RAM). Движок выбирается в профиле модели; при переключении Station сама останавливает прежний сервер и освобождает GPU.'))
+            tr('Station поддерживает три локальных движка: llama-swap (прокси, запускающий llama-server из llama.cpp), прямой сервер seppia (KV-кэш seal2, --vram-budget, n-gram в pinned RAM) и Strata (MoE с экспертным кэшем). Движок выбирается в профиле модели; при переключении Station сама останавливает прежний сервер и освобождает GPU.'))
         self.server_status_label = ctk.CTkLabel(card, text=tr('Проверка…'), anchor='w', font=('Segoe UI', 16, 'bold'))
         self.server_status_label.pack(fill='x', padx=20)
         self.server_detail_label = ctk.CTkLabel(card, text='', anchor='w', justify='left', text_color=MUTED, wraplength=900)
@@ -675,7 +679,10 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
 
     def _open_server_log(self):
         info = getattr(self, 'backend_info', None) or {}
-        log = info.get('log') or supervisor.records.get('service:seppia', {}).get('log') or supervisor.records.get('service:llama-swap', {}).get('log')
+        log = (info.get('log')
+               or supervisor.records.get('service:strata', {}).get('log')
+               or supervisor.records.get('service:seppia', {}).get('log')
+               or supervisor.records.get('service:llama-swap', {}).get('log'))
         if log and Path(log).is_file():
             os.startfile(log)
         else:
@@ -687,6 +694,9 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         if engine_name == 'seppia':
             base = info.get('url') or (f"http://{profile.seppia_host or '127.0.0.1'}:{int(profile.seppia_port or 8080)}" if profile else model_server.local_url())
             self._open_url(base.rstrip('/') + '/v1/models')
+        elif engine_name == 'strata':
+            base = info.get('url') or (f"http://{getattr(profile, 'strata_host', '') or '127.0.0.1'}:{int(getattr(profile, 'strata_port', 9393) or 9393)}" if profile else model_server.local_url())
+            self._open_url(base.rstrip('/') + '/v1/models')
         else:
             base = info.get('url') or model_server.local_url()
             self._open_url(base.rstrip('/') + '/ui')
@@ -696,7 +706,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         info = getattr(self, 'backend_info', None) or {}
         if info.get('online') or info.get('starting'):
             url = info.get('api_url') or model_server.api_url()
-        elif engine_name == 'seppia' and profile:
+        elif engine_name in ('seppia', 'strata') and profile:
             url = profile.effective_endpoint
         else:
             url = model_server.api_url()
@@ -830,8 +840,10 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
 
     def _refresh_path_hints(self):
         from ..engines.seppia import find_seppia_executable
+        from ..engines.strata import detect_strata
         swap, server = model_server.swap_executable(), model_server.llama_server_executable()
         seppia_exe = find_seppia_executable()
+        strata_info = detect_strata()
         bundled = model_server.bundled_runtime_dir()
         engine = model_server.runtime_dir()
         source = (tr('встроенный движок Station') if bundled and engine == bundled else tr('папка {path}', path=engine) if engine else tr('папка не выбрана'))
@@ -839,8 +851,9 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         cuda = ('\n' + tr('CUDA: {name} найден ({path})', name=cuda_name, path=cuda_path.parent) if cuda_path else
                 '\n' + tr('CUDA: не найден {name} — установите NVIDIA CUDA Toolkit этой версии', name=cuda_name) if cuda_name else '')
         missing = tr('не найден')
+        strata_label = (f"{strata_info['executable']} ({strata_info['mode']})" if strata_info['installed'] else missing)
         self.runtime_found_label.configure(
-            text=tr('Используется: {source}', source=source) + f'\nllama-swap.exe: {swap or missing}\nllama-server.exe: {server or missing}\nseppia.exe: {seppia_exe or missing}' + cuda,
+            text=tr('Используется: {source}', source=source) + f'\nllama-swap.exe: {swap or missing}\nllama-server.exe: {server or missing}\nseppia.exe: {seppia_exe or missing}\nStrata: {strata_label}' + cuda,
             text_color=MUTED if swap and server and (cuda_path or not cuda_name) else '#f8ad88')
         addresses = ', '.join(f'http://{ip}:{model_server.port()}/v1' for ip in model_server.lan_addresses()) or tr('сетевые адреса не найдены')
         self.lan_label.configure(text=tr('С этого ПК: {url}.', url=model_server.api_url()) + ' ' + (
@@ -1126,8 +1139,8 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         profile = profile_storage.get_model_profile(selected_id) if selected_id else None
         if info and (info.get('online') or info.get('starting')):
             return (info.get('engine') or 'llama-swap'), profile
-        if profile and profile.id != 'none' and profile.provider_type == 'seppia':
-            return 'seppia', profile
+        if profile and profile.id != 'none' and profile.provider_type in ('seppia', 'strata'):
+            return profile.provider_type, profile
         return 'llama-swap', profile
 
     def _sync_dashboard_engine_switch(self):
@@ -1136,7 +1149,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         selected = self.model_combo.get() if hasattr(self, 'model_combo') and self.model_combo.winfo_exists() else None
         profile = profile_storage.get_model_profile(selected) if selected else None
         if profile and profile.id != 'none':
-            desired_value = 'seppia' if profile.provider_type == 'seppia' else 'llama.cpp'
+            desired_value = {'seppia': 'seppia', 'strata': 'Strata'}.get(profile.provider_type, 'llama.cpp')
             desired_state = 'disabled' if self.busy else 'normal'
         else:
             desired_value = 'llama.cpp'
@@ -1157,7 +1170,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
             self._update_dashboard(self.topology, self.backend_online, list(getattr(self, 'ready_model_ids', [])))
 
     def _on_dashboard_engine_switched(self, value):
-        target_engine = 'seppia' if value == 'seppia' else 'llama_cpp'
+        target_engine = {'seppia': 'seppia', 'Strata': 'strata'}.get(value, 'llama_cpp')
         self._set_profile_engine(self.model_combo.get(), target_engine)
 
     def _edit_dashboard_selected_model(self):
@@ -1200,7 +1213,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         from copy import deepcopy
         updated = deepcopy(profile)
         updated.provider_type = target_engine
-        if target_engine == 'seppia':
+        if target_engine in ('seppia', 'strata'):
             updated.endpoint = updated.effective_endpoint
         else:
             updated.endpoint = model_server.api_url()
@@ -1212,7 +1225,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         if hasattr(self, 'test_model_combo') and self.test_model_combo.winfo_exists():
             self.test_model_combo.set(updated.id)
         self._on_model_profile_saved()
-        engine_label = 'seppia' if target_engine == 'seppia' else 'llama.cpp'
+        engine_label = {'seppia': 'seppia', 'strata': 'Strata'}.get(target_engine, 'llama.cpp')
         self.status_label.configure(
             text=tr('Профиль «{name}» переключён на движок {engine}. Нажмите ▶ для запуска.', name=updated.name, engine=engine_label),
             text_color=ACCENT,
@@ -1270,7 +1283,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
                 backend_info = pm.active_backend_info()
                 backend = bool(backend_info.get('online'))
                 service_states = shared_services.poll(allow_restart=not self.busy and gpu_mode_manager.state == 'IDLE')
-                if backend_info.get('engine') == 'seppia':
+                if backend_info.get('engine') in ('seppia', 'strata'):
                     running = list(backend_info.get('running_models') or [])
                 else:
                     running = []
@@ -1536,9 +1549,10 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
                 self.dashboard_server_dot._laas_last_color = dot_color
         if not info or not hasattr(self, 'server_status_label'):
             return
-        if engine_name == 'seppia' and (info['online'] or info.get('starting') or sel_profile):
+        if engine_name in ('seppia', 'strata') and (info['online'] or info.get('starting') or sel_profile):
+            disp = 'Strata' if engine_name == 'strata' else 'seppia'
             state_label = tr('Запуск / загрузка…') if info.get('starting') else tr('Готов (Ready)') if info['online'] else tr('Остановлен')
-            self._set_text_cached(self.server_status_label, f'seppia · {state_label}', WARNING if info.get('starting') else ACCENT if info['online'] else MUTED)
+            self._set_text_cached(self.server_status_label, f'{disp} · {state_label}', WARNING if info.get('starting') else ACCENT if info['online'] else MUTED)
         else:
             self._set_text_cached(self.server_status_label, pm.describe(info), ACCENT if info['online'] else MUTED)
         lines = [tr('Адрес для агентов на этом ПК: {url}', url=info['api_url'])]
@@ -1580,9 +1594,13 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         info = self.backend_info or {}
         engine_name, sel_profile = self._preferred_engine_and_profile(info)
         if getattr(self, 'dashboard_backend_heading', None):
+            heading_map = {
+                'seppia': tr('СЕРВЕР МОДЕЛЕЙ · SEPPIA'),
+                'strata': tr('СЕРВЕР МОДЕЛЕЙ · STRATA'),
+            }
             self._set_text_cached(
                 self.dashboard_backend_heading,
-                tr('СЕРВЕР МОДЕЛЕЙ · SEPPIA') if engine_name == 'seppia' else tr('СЕРВЕР МОДЕЛЕЙ · LLAMA-SWAP'),
+                heading_map.get(engine_name, tr('СЕРВЕР МОДЕЛЕЙ · LLAMA-SWAP')),
             )
         if info.get('starting'):
             self._set_text_cached(value, tr('Загрузка…'), WARNING)
@@ -1612,6 +1630,12 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
             addr = f"{sel_profile.seppia_host or '127.0.0.1'}:{int(sel_profile.seppia_port or 8080)}"
             self._set_text_cached(detail, tr('Запустится через seppia на {address}', address=addr) if seppia_ok else
                 tr('Не найден seppia.exe: укажите путь в профиле или в «Настройках»'))
+        elif engine_name == 'strata' and sel_profile:
+            from ..engines.strata import detect_strata
+            strata_ok = detect_strata(getattr(sel_profile, 'strata_executable', '') or None)['installed']
+            addr = f"{getattr(sel_profile, 'strata_host', '') or '127.0.0.1'}:{int(getattr(sel_profile, 'strata_port', 9393) or 9393)}"
+            self._set_text_cached(detail, tr('Запустится через Strata на {address}', address=addr) if strata_ok else
+                tr('Strata не установлена: укажите путь в профиле или откройте релизы'))
         else:
             ready = model_server.swap_executable() and model_server.llama_server_executable()
             self._set_text_cached(detail, tr('Запустится при загрузке модели на {address}', address=model_server.local_url().removeprefix('http://')) if ready else

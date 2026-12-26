@@ -22,13 +22,14 @@ from ...paths import APP_NAME
 from ...profile_storage import profile_storage
 from ... import gguf, hf_download, model_library, model_server
 from ...engines import seppia as seppia_engine
+from ...engines import strata as strata_engine
 from ..common import BG, PANEL, EDGE, TEXT, MUTED, ACCENT, WARNING
 
 log = logging.getLogger(__name__)
 ERROR = '#ff8a8a'
 CONTEXT_CHOICES = ('4096', '8192', '16384', '32768', '65536', '131072', '262144', '1048576', 'auto')
 VERDICT_COLORS = {gguf.FITS: ACCENT, gguf.TIGHT: WARNING, gguf.NO_FIT: ERROR, gguf.UNKNOWN: MUTED}
-ENGINE_LABELS = {'llama_cpp': 'llama.cpp', 'seppia': 'seppia'}
+ENGINE_LABELS = {'llama_cpp': 'llama.cpp', 'seppia': 'seppia', 'strata': 'Strata'}
 
 
 def status_names():
@@ -168,7 +169,7 @@ class ModelDialog:
 
         row = field_row(body, tr('Движок инференса'))
         initial_engine = initial_engine if initial_engine in ENGINE_LABELS else (
-            'seppia' if (profile and profile.provider_type == 'seppia') else 'llama_cpp'
+            profile.provider_type if (profile and profile.provider_type in ENGINE_LABELS) else 'llama_cpp'
         )
         self.engine_button = ctk.CTkSegmentedButton(
             row, values=list(ENGINE_LABELS.values()),
@@ -288,6 +289,40 @@ class ModelDialog:
         self.seppia_ram_label = ctk.CTkLabel(self.seppia_frame, text='', text_color=WARNING, anchor='w', justify='left', wraplength=760)
         self.seppia_ram_label.pack(fill='x', padx=20, pady=(4, 6))
 
+        # ---- Strata specific options ----
+        self.strata_frame = ctk.CTkFrame(body, fg_color='transparent')
+        strata_card = ctk.CTkFrame(self.strata_frame, fg_color=PANEL, corner_radius=10, border_color=EDGE, border_width=1)
+        strata_card.pack(fill='x', padx=20, pady=(8, 8))
+        ctk.CTkLabel(strata_card, text=tr('Движок Strata (MoE / экспертный кэш)'), font=('Segoe UI', 14, 'bold'), anchor='w').pack(fill='x', padx=14, pady=(10, 4))
+        self.strata_status_label = ctk.CTkLabel(strata_card, text='', text_color=MUTED, anchor='w', justify='left', wraplength=760)
+        self.strata_status_label.pack(fill='x', padx=14, pady=(0, 6))
+        st_actions = ctk.CTkFrame(strata_card, fg_color='transparent')
+        st_actions.pack(fill='x', padx=14, pady=(0, 8))
+        button(st_actions, tr('Официальные релизы Strata ↗'), lambda: __import__('webbrowser').open(strata_engine.STRATA_RELEASES_URL), width=230)
+
+        discovered_strata_exe = (getattr(profile, 'strata_executable', '') if profile else '') or str(strata_engine.find_strata_executable() or '')
+        row = field_row(self.strata_frame, tr('Путь к strata.cmd / exe'))
+        self.strata_exe_entry = entry(row, discovered_strata_exe, width=470)
+        self.strata_exe_entry.bind('<FocusOut>', lambda _e: self._refresh_strata_checks())
+        button(row, tr('Выбрать…'), self._pick_strata_exe, width=110)
+
+        discovered_cfgs = strata_engine.find_strata_configs()
+        current_cfg = getattr(profile, 'strata_config', '') if profile else (discovered_cfgs[0] if discovered_cfgs else '')
+        row = field_row(self.strata_frame, tr('Конфиг Strata (.json)'))
+        self.strata_cfg_entry = entry(row, current_cfg, width=470)
+        button(row, tr('Выбрать…'), self._pick_strata_cfg, width=110)
+        if discovered_cfgs:
+            row = field_row(self.strata_frame, tr('Найденные конфиги'))
+            self.strata_cfg_combo = combo(row, discovered_cfgs, current_cfg if current_cfg in discovered_cfgs else discovered_cfgs[0], width=470,
+                                          command=self._apply_discovered_strata_cfg)
+        else:
+            self.strata_cfg_combo = None
+
+        row = field_row(self.strata_frame, tr('Host / Port'))
+        self.strata_host_entry = entry(row, getattr(profile, 'strata_host', '127.0.0.1') if profile else '127.0.0.1', width=150)
+        self.strata_port_entry = entry(row, str(getattr(profile, 'strata_port', 9393)) if profile else '9393', width=90)
+        ctk.CTkLabel(row, text=tr('Доступ из LAN управляется общим переключателем в «Настройках»'), text_color=MUTED).pack(side='left')
+
         row = field_row(body, tr('Статус'))
         self.status_labels = status_names()
         self.status_combo = combo(row, self.status_labels.values(), self.status_labels.get(profile.status if profile else 'manual'), width=220)
@@ -315,18 +350,74 @@ class ModelDialog:
 
     def _selected_engine(self):
         selected = self.engine_button.get()
-        return 'seppia' if selected == ENGINE_LABELS['seppia'] else 'llama_cpp'
+        for key, label in ENGINE_LABELS.items():
+            if selected == label:
+                return key
+        return 'llama_cpp'
 
     def _on_engine_changed(self):
         engine = self._selected_engine()
+        self.llama_frame.pack_forget()
+        self.seppia_frame.pack_forget()
+        self.strata_frame.pack_forget()
         if engine == 'seppia':
-            self.llama_frame.pack_forget()
             self.seppia_frame.pack(fill='x', after=self.context_combo.master)
             self._refresh_seppia_checks()
+        elif engine == 'strata':
+            self.strata_frame.pack(fill='x', after=self.context_combo.master)
+            self._refresh_strata_checks()
         else:
-            self.seppia_frame.pack_forget()
             self.llama_frame.pack(fill='x', after=self.context_combo.master)
         self._update_estimate()
+
+    def _pick_strata_exe(self):
+        exe_filter = [('Strata', 'strata.cmd strata.exe *.cmd *.exe'), (tr('Все файлы'), '*.*')] if os.name == 'nt' else [(tr('Все файлы'), '*')]
+        current = self.strata_exe_entry.get().strip()
+        initial = str(Path(current).parent) if current and Path(current).parent.is_dir() else None
+        path = filedialog.askopenfilename(parent=self.window, title=tr('Выберите strata.cmd или strata.exe'), initialdir=initial, filetypes=exe_filter)
+        if path:
+            self.strata_exe_entry.delete(0, 'end')
+            self.strata_exe_entry.insert(0, str(Path(path)))
+            self._refresh_strata_checks()
+
+    def _pick_strata_cfg(self):
+        current = self.strata_cfg_entry.get().strip()
+        initial = str(Path(current).parent) if current and Path(current).parent.is_dir() else None
+        path = filedialog.askopenfilename(parent=self.window, title=tr('Выберите конфиг Strata (.json)'), initialdir=initial,
+                                          filetypes=[('JSON', '*.json'), (tr('Все файлы'), '*.*')])
+        if path:
+            self.strata_cfg_entry.delete(0, 'end')
+            self.strata_cfg_entry.insert(0, str(Path(path)))
+            if not self.name_touched:
+                self.name_entry.delete(0, 'end')
+                self.name_entry.insert(0, Path(path).stem)
+            if not self.id_touched and not self.base:
+                self.id_entry.delete(0, 'end')
+                self.id_entry.insert(0, model_library.slugify(Path(path).stem, set(profile_storage.model_profiles)))
+
+    def _apply_discovered_strata_cfg(self, path):
+        self.strata_cfg_entry.delete(0, 'end')
+        self.strata_cfg_entry.insert(0, str(path))
+        if not self.name_touched:
+            self.name_entry.delete(0, 'end')
+            self.name_entry.insert(0, Path(path).stem)
+        if not self.id_touched and not self.base:
+            self.id_entry.delete(0, 'end')
+            self.id_entry.insert(0, model_library.slugify(Path(path).stem, set(profile_storage.model_profiles)))
+
+    def _refresh_strata_checks(self):
+        info = strata_engine.detect_strata(self.strata_exe_entry.get().strip() or None)
+        if info['installed']:
+            ver = f" v{info['version']}" if info.get('version') else ''
+            self.strata_status_label.configure(
+                text=tr('Найдено: Strata ({mode}){version} · {path}', mode=info['mode'], version=ver, path=info['executable']),
+                text_color=ACCENT,
+            )
+        else:
+            self.strata_status_label.configure(
+                text=tr('Strata не установлена. Нажмите кнопку ниже, чтобы открыть официальные релизы, или укажите путь к strata.cmd / strata.exe.'),
+                text_color=WARNING,
+            )
 
     def _apply_recommended_params(self):
         from ...compatibility import recommend_model_params
@@ -540,13 +631,22 @@ class ModelDialog:
             'seppia_indexer_budget': int(idx_raw) if idx_raw.isdigit() else 1024,
         }
 
+    def _strata_kwargs(self):
+        port_raw = self.strata_port_entry.get().strip()
+        return {
+            'strata_executable': self.strata_exe_entry.get().strip(),
+            'strata_config': self.strata_cfg_entry.get().strip(),
+            'strata_host': self.strata_host_entry.get().strip() or '127.0.0.1',
+            'strata_port': int(port_raw) if port_raw.isdigit() else 9393,
+        }
+
     def _draft(self, estimate=None):
         weights = self.weights_entry.get().strip()
         mmproj = self.mmproj_entry.get().strip() or None
         status = next((key for key, text in self.status_labels.items() if text == self.status_combo.get()), 'manual')
         model_id = self.base.id if self.base else self.id_entry.get().strip()
         engine = self._selected_engine()
-        extra = self._seppia_kwargs() if engine == 'seppia' else {}
+        extra = self._seppia_kwargs() if engine == 'seppia' else self._strata_kwargs() if engine == 'strata' else {}
         return model_library.build_profile(
             id=model_id, name=self.name_entry.get(), weights_path=weights, models_dir=self.models_dir,
             mmproj_path=mmproj, context=self._context() or 0, kv_type=self.kv_button.get() or 'f16',
@@ -555,7 +655,7 @@ class ModelDialog:
             provider_type=engine, **extra)
 
     def _estimate(self):
-        if self._selected_engine() == 'seppia':
+        if self._selected_engine() in ('seppia', 'strata'):
             return None, None
         context = self._context()
         if not self.weights_bytes or not context:
@@ -579,6 +679,13 @@ class ModelDialog:
             self.estimate_label.configure(
                 text=tr('seppia управляет VRAM через --vram-budget ({budget}), KV-кэш ({kv}) и pinned host RAM (--embed-host).',
                         budget=self.seppia_vram_combo.get(), kv=self.seppia_kv_combo.get()),
+                text_color=MUTED,
+            )
+            return
+        if self._selected_engine() == 'strata':
+            self.verdict_label.configure(text=tr('Режим Strata'), text_color=ACCENT)
+            self.estimate_label.configure(
+                text=tr('Strata управляет VRAM и экспертным кэшем самостоятельно согласно выбранному файлу конфигурации (.json).'),
                 text_color=MUTED,
             )
             return
@@ -606,24 +713,34 @@ class ModelDialog:
     def _save(self):
         self.error_label.configure(text='')
         try:
-            if not self.weights_entry.get().strip():
-                raise ValueError(tr('Выберите файл модели .gguf'))
-            if self.info is not None and self.info.is_mmproj:
-                raise ValueError(tr('Это файл mmproj (проектор изображений), а не модель. Выберите файл весов.'))
-            if self._context() is None:
-                raise ValueError(tr('Контекст должен быть целым числом'))
-            if self.info and self.info.context_length and not (self._selected_engine() == 'seppia' and self.context_combo.get().strip().lower() == 'auto') and self._context() > self.info.context_length:
-                if not messagebox.askyesno(APP_NAME, tr('Контекст больше, чем модель поддерживает ({tokens}). Всё равно сохранить?',
-                                                        tokens=thousands(self.info.context_length)), parent=self.window):
-                    return
+            engine = self._selected_engine()
+            if engine == 'strata':
+                cfg = self.strata_cfg_entry.get().strip()
+                if not cfg:
+                    raise ValueError(tr('Выберите файл конфигурации Strata (.json)'))
+                if not Path(cfg).is_file():
+                    raise ValueError(tr('Файл конфигурации Strata не найден: {path}', path=cfg))
+                if self._context() is None:
+                    self.context_combo.set('131072')
+            else:
+                if not self.weights_entry.get().strip():
+                    raise ValueError(tr('Выберите файл модели .gguf'))
+                if self.info is not None and self.info.is_mmproj:
+                    raise ValueError(tr('Это файл mmproj (проектор изображений), а не модель. Выберите файл весов.'))
+                if self._context() is None:
+                    raise ValueError(tr('Контекст должен быть целым числом'))
+                if self.info and self.info.context_length and not (engine == 'seppia' and self.context_combo.get().strip().lower() == 'auto') and self._context() > self.info.context_length:
+                    if not messagebox.askyesno(APP_NAME, tr('Контекст больше, чем модель поддерживает ({tokens}). Всё равно сохранить?',
+                                                            tokens=thousands(self.info.context_length)), parent=self.window):
+                        return
             if not self.base and self.id_entry.get().strip() in profile_storage.model_profiles:
                 raise ValueError(tr('Профиль с id «{id}» уже есть', id=self.id_entry.get().strip()))
-            if self._selected_engine() == 'seppia':
+            if engine == 'seppia':
                 seppia_engine.validate_gguf_shards(self.weights_entry.get().strip())
                 seppia_engine.validate_drafter(self.seppia_drafter_combo.get(), self.seppia_drafter_path_entry.get().strip())
             estimate, fit = self._estimate()
             profile = self._draft(estimate)
-            if self._selected_engine() != 'seppia':
+            if engine == 'llama_cpp':
                 if not profile.vision:
                     pass
                 elif not Path(model_library.resolve(profile.mmproj_path, self.models_dir) or '').is_file():

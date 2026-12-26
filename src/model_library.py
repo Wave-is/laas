@@ -237,6 +237,9 @@ def build_profile(*, id, name, weights_path, models_dir=None, mmproj_path=None, 
             profile.vision = True
         elif profile.seppia_vision_mode == 'off':
             profile.vision = False
+    elif profile.provider_type == 'strata':
+        profile.endpoint = profile.effective_endpoint
+        profile.reasoning = True
     modalities = [m for m in (profile.modalities or ['text']) if m != 'image']
     profile.modalities = modalities + ['image'] if profile.vision else modalities
     apply_gpu_choice(profile, gpu)
@@ -271,6 +274,9 @@ def validate_profile(profile, profiles):
             raise ValueError(tr('Выберите файл модели .gguf'))
         if profile.seppia_vision_mode == 'on' and profile.vision and not profile.mmproj_path:
             raise ValueError(tr('Для изображений в режиме vision=on нужен файл mmproj'))
+    elif profile.provider_type == 'strata':
+        if not (getattr(profile, 'strata_config', '') or '').strip():
+            raise ValueError(tr('Выберите файл конфигурации Strata (.json)'))
     else:
         if profile.context < 512:
             raise ValueError(tr('Контекст должен быть не меньше 512 токенов'))

@@ -19,13 +19,14 @@ def launch_signature(model, hardware_profile, executable, topology):
         'cpu_offload', 'endpoint', 'provider_type', 'seppia_executable', 'seppia_host', 'seppia_port',
         'seppia_device', 'seppia_ctx_auto', 'seppia_vram_budget', 'seppia_kv_quant',
         'seppia_embed_host', 'seppia_drafter', 'seppia_drafter_path', 'seppia_vision_mode',
-        'seppia_temperature', 'seppia_top_p', 'seppia_qcache_dir', 'seppia_indexer_budget')
+        'seppia_temperature', 'seppia_top_p', 'seppia_qcache_dir', 'seppia_indexer_budget',
+        'strata_executable', 'strata_config', 'strata_host', 'strata_port')
     values = {key: getattr(model, key, None) for key in fields}
     values['api_key'] = api_key()
     values['lan_access'] = lan_enabled()
     values['hardware'] = hardware_profile.to_dict() if hardware_profile else None
     values['devices'] = [(d.uuid, d.driver_mode) for d in topology.devices]
-    for key, value in [('weights', resolve_model_file(model.weights_path)), ('projector', resolve_model_file(model.mmproj_path)), ('server', executable)]:
+    for key, value in [('weights', resolve_model_file(model.weights_path)), ('projector', resolve_model_file(model.mmproj_path)), ('strata_cfg', getattr(model, 'strata_config', '')), ('server', executable)]:
         path = Path(value) if value else None
         stat = path.stat() if path and path.is_file() else None
         values[key] = [str(path), stat.st_size, stat.st_mtime_ns] if stat else str(path)
@@ -44,15 +45,8 @@ def tensor_split(model, devices):
     return ','.join(f'{v/minimum:.4f}' for v in capacities)
 
 def build_model_entry(model, devices, executable):
-    if getattr(model, 'provider_type', 'llama_cpp') == 'strata':
-        config_path = getattr(model, 'startup_key', '') or 'C:/AI/Strata/strata-flash-next-c.json'
-        command = f'python C:/AI/Strata/serve/server.py --engine strata --config {config_path} --port ${{PORT}}'
-        entry = {'cmd': command, 'proxy': 'http://127.0.0.1:${PORT}', 'name': model.name}
-        if model.backend == 'cuda' and devices:
-            entry['env'] = ['CUDA_VISIBLE_DEVICES=' + ','.join(d.uuid for d in devices)]
-        elif model.backend == 'cpu':
-            entry['env'] = ['CUDA_VISIBLE_DEVICES=']
-        return entry
+    if getattr(model, 'provider_type', 'llama_cpp') != 'llama_cpp':
+        raise ValueError(tr('Движок «{engine}» запускается напрямую через Station, а не через llama-swap.', engine=model.provider_type))
     if not executable or not Path(executable).is_file():
         raise ValueError(tr('Не найден llama-server.exe (llama.cpp). Укажите папку движка в «Настройки → Папки и сервер моделей».'))
     weights, mmproj = resolve_model_file(model.weights_path), resolve_model_file(model.mmproj_path)
@@ -100,7 +94,7 @@ def compile_swap(profiles, topology, hardware_profile, executable, path=None):
     target = Path(path or data_dir() / 'backend/llama-swap.yaml')
     models, skipped = {}, {}
     for model in profiles:
-        if model.id == 'none' or model.status == 'disabled' or model.provider_type not in ('llama_cpp', 'strata'):
+        if model.id == 'none' or model.status == 'disabled' or model.provider_type != 'llama_cpp':
             continue
         evaluation = compatibility_evaluator.evaluate(model, topology, hardware_profile)
         if evaluation.can_run:

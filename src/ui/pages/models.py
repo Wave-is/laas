@@ -22,10 +22,11 @@ class ModelsPage:
         page = self.page('models')
         card = self.card(page, tr('Управление моделями'), tr('Добавляйте модели из файлов, сканируйте папку, загружайте с Hugging Face или проверяйте работу модели быстрым чатом.'))
         row = self.row(card)
-        self.button(row, tr('Добавить модель'), lambda: ModelDialog(self, on_saved=self._refresh_models_text), True, width=160)
-        self.button(row, tr('Добавить модель (Seppia)'), lambda: ModelDialog(self, on_saved=self._refresh_models_text, initial_engine='seppia'), width=205)
-        self.button(row, tr('Сканировать папку'), lambda: ScanDialog(self, on_add=lambda path, on_saved=None: ModelDialog(self, weights_path=path, on_saved=on_saved or self._refresh_models_text), on_saved=self._refresh_models_text), width=170)
-        self.button(row, tr('Загрузить с HF ↗'), lambda: HfDialog(self, on_add=lambda path, on_saved=None: ModelDialog(self, weights_path=path, on_saved=on_saved or self._refresh_models_text), on_saved=self._refresh_models_text), width=170)
+        self.button(row, tr('Добавить модель'), lambda: ModelDialog(self, on_saved=self._refresh_models_text), True, width=155)
+        self.button(row, tr('Добавить (Seppia)'), lambda: ModelDialog(self, on_saved=self._refresh_models_text, initial_engine='seppia'), width=155)
+        self.button(row, tr('Добавить (Strata)'), lambda: ModelDialog(self, on_saved=self._refresh_models_text, initial_engine='strata'), width=150)
+        self.button(row, tr('Сканировать папку'), lambda: ScanDialog(self, on_add=lambda path, on_saved=None: ModelDialog(self, weights_path=path, on_saved=on_saved or self._refresh_models_text), on_saved=self._refresh_models_text), width=165)
+        self.button(row, tr('Загрузить с HF ↗'), lambda: HfDialog(self, on_add=lambda path, on_saved=None: ModelDialog(self, weights_path=path, on_saved=on_saved or self._refresh_models_text), on_saved=self._refresh_models_text), width=160)
         row = self.row(card)
         self.button(row, tr('Быстрый чат'), lambda: ChatDialog(self), width=130)
         self.button(row, tr('Переместить папку моделей'), lambda: MoveDialog(self, on_done=self._refresh_models_text), width=220)
@@ -56,7 +57,8 @@ class ModelsPage:
         if not model or model.id == 'none':
             messagebox.showinfo(APP_NAME, tr('Выберите профиль модели для редактирования.'), parent=self)
             return
-        target = 'llama_cpp' if model.provider_type == 'seppia' else 'seppia'
+        cycle = {'llama_cpp': 'seppia', 'seppia': 'strata', 'strata': 'llama_cpp'}
+        target = cycle.get(model.provider_type, 'llama_cpp')
         self._set_profile_engine(model.id, target)
 
     def _refresh_models_text(self, *_args):
@@ -69,15 +71,22 @@ class ModelsPage:
         for model in profile_storage.model_profiles.values():
             if model.id == 'none':
                 continue
-            weights = model_server.resolve_model_file(model.weights_path)
-            exists = bool(weights) and Path(weights).is_file()
+            if model.provider_type == 'strata':
+                cfg = getattr(model, 'strata_config', '') or ''
+                cfg_exists = bool(cfg) and Path(cfg).is_file()
+                engine_desc = f'Strata ({model.effective_endpoint})'
+                file_line = tr('Конфиг: {path} — {state}', path=cfg or tr('не задан'), state=tr('найден') if cfg_exists else tr('НЕ НАЙДЕН'))
+            else:
+                weights = model_server.resolve_model_file(model.weights_path)
+                exists = bool(weights) and Path(weights).is_file()
+                engine_desc = f'seppia ({model.effective_endpoint})' if model.provider_type == 'seppia' else model.provider_type
+                file_line = tr('Файл: {path} — {state}', path=weights or tr('не задан'), state=tr('найден') if exists else tr('НЕ НАЙДЕН'))
             status = {'production': tr('основная'), 'stable': tr('стабильная'), 'fallback': tr('запасная'), 'experimental': tr('экспериментальная'),
                       'manual': tr('ручная'), 'disabled': tr('отключена')}.get(model.status, model.status)
-            engine_desc = f'seppia ({model.effective_endpoint})' if model.provider_type == 'seppia' else model.provider_type
             ctx_label = 'auto' if getattr(model, 'seppia_ctx_auto', False) else f'{model.context:,}'
             lines.append(model.name + '\n'
                 + '  ' + tr('движок: {engine} · id для агентов: {id} · статус: {status}', engine=engine_desc, id=model.backend_model_id, status=status) + '\n'
-                + '  ' + tr('Файл: {path} — {state}', path=weights or tr('не задан'), state=tr('найден') if exists else tr('НЕ НАЙДЕН')) + '\n'
+                + '  ' + file_line + '\n'
                 + '  ' + tr('Контекст: {tokens} токенов · изображения: {vision} · вычисления: {backend}', tokens=ctx_label,
                     vision=tr('да') if model.vision else tr('нет'), backend=model.backend.upper()) + '\n'
                 + '  ' + tr('Проверка запросом: {state}', state=tr('пройдена') if model.qualified else tr('не выполнялась')) + '\n')

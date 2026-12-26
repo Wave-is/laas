@@ -1,4 +1,4 @@
-"""The model server (llama-swap and seppia) lifecycle. Every start uses Station configuration."""
+"""The model server (llama-swap, seppia, and strata) lifecycle. Every start uses Station configuration."""
 import socket
 import time
 from pathlib import Path
@@ -6,10 +6,12 @@ from . import model_server
 from .supervisor import supervisor
 from .engines.llama_swap import LlamaSwapEngine
 from .engines.seppia import SeppiaEngine, build_seppia_command, find_seppia_executable, parse_seppia_log, seppia_bind_host, seppia_local_host
+from .engines.strata import StrataEngine, build_strata_command, find_strata_executable, parse_strata_log, strata_bind_host, strata_local_host
 from .i18n import tr
 
 KEY = 'service:llama-swap'
 SEPPIA_KEY = 'service:seppia'
+STRATA_KEY = 'service:strata'
 
 
 def _result(success, message, **details):
@@ -24,6 +26,15 @@ class ProcessManager:
             'host': '127.0.0.1',
             'port': 8080,
             'executable': '',
+            'state': 'STOPPED',
+        }
+        self._strata_meta = {
+            'profile_id': None,
+            'model_id': None,
+            'host': '127.0.0.1',
+            'port': 9393,
+            'executable': '',
+            'config_path': '',
             'state': 'STOPPED',
         }
 
@@ -106,7 +117,60 @@ class ProcessManager:
             pass
         return None, None
 
+    def is_strata_running(self, host=None, port=None):
+        h = strata_local_host(host or self._strata_meta.get('host'))
+        p = int(port or self._strata_meta.get('port') or 9393)
+        return StrataEngine(f'http://{h}:{p}').is_online()
+
+    def strata_info(self, online=None):
+        bind_host = (self._strata_meta.get('host') or '127.0.0.1').strip()
+        local_host = strata_local_host(bind_host)
+        port = int(self._strata_meta.get('port') or 9393)
+        url = f'http://{local_host}:{port}'
+        status = supervisor.status(STRATA_KEY)
+        online = self.is_strata_running(local_host, port) if online is None else online
+        starting = bool(status['running'] and not online and self._strata_meta.get('state') == 'STARTING')
+        log_path = supervisor.records.get(STRATA_KEY, {}).get('log')
+        parsed = parse_strata_log(supervisor.tail(STRATA_KEY, limit=16000)) if (status['running'] or log_path) else {}
+        live_metrics = {
+            'tok_s': parsed.get('tok_s'),
+            'ttft_ms': None,
+            'cache_hit_pct': parsed.get('cache_hit_pct'),
+        }
+        models = StrataEngine(url).list_models() if online else []
+        model_id = self._strata_meta.get('model_id')
+        if not models and online and model_id:
+            models = [model_id]
+        exe = self._strata_meta.get('executable') or str(find_strata_executable() or '')
+        lan = bind_host in ('0.0.0.0', '::')
+        lan_urls = [f'http://{ip}:{port}/v1' for ip in model_server.lan_addresses()] if lan else []
+        return {
+            'engine': 'strata',
+            'online': online,
+            'starting': starting,
+            'owned': status['owned'],
+            'pid': status['pid'] or (self._listener_port(port)[0] if online else None),
+            'url': url,
+            'api_url': url + '/v1',
+            'listen': f'{bind_host}:{port}',
+            'lan': lan,
+            'lan_urls': lan_urls,
+            'config_path': self._strata_meta.get('config_path') or '',
+            'stale_config': False,
+            'log': log_path,
+            'executable': exe,
+            'running_models': models,
+            'loading': [model_id] if (starting and model_id) else [],
+            'strata_status': parsed,
+            'live_metrics': live_metrics,
+        }
+
     def active_backend_info(self):
+        strata_status = supervisor.status(STRATA_KEY)
+        if strata_status['running'] or self._strata_meta.get('state') in ('STARTING', 'READY'):
+            st_info = self.strata_info()
+            if st_info['online'] or st_info['starting']:
+                return st_info
         seppia_status = supervisor.status(SEPPIA_KEY)
         if seppia_status['running'] or self._seppia_meta.get('state') in ('STARTING', 'READY'):
             s_info = self.seppia_info()
@@ -294,7 +358,81 @@ class ProcessManager:
         self.stop_seppia()
         self._seppia_meta['state'] = 'ERROR'
         return _result(False, tr('seppia не ответил за {seconds} секунд на http://{host}:{port}/v1/models. Журнал: {log}',
-            seconds=timeout_sec, host=host, port=port, log=supervisor.records.get(SEPPIA_KEY, {}).get('log', '')))
+            seconds=timeout_sec, host=local_host, port=port, log=supervisor.records.get(SEPPIA_KEY, {}).get('log', '')))
+
+    def start_strata(self, profile, assigned_gpus=None):
+        """Start Strata server in background with CREATE_NO_WINDOW and poll GET /v1/models until ready."""
+        bind_host = strata_bind_host(profile)
+        local_host = strata_local_host(bind_host)
+        port = int(getattr(profile, 'strata_port', 9393) or 9393)
+        if self.is_strata_running(local_host, port):
+            if not supervisor.status(STRATA_KEY)['owned']:
+                pid = self._listener_port(port)[0]
+                return _result(False, tr('Порт {port} уже занят внешним процессом Strata{pid}. Остановите его перед запуском.',
+                    port=port, pid=f' (PID {pid})' if pid else ''))
+            stopped = self.stop_strata()
+            if not stopped['Success']:
+                return stopped
+        try:
+            argv, env, cwd, warnings = build_strata_command(profile, assigned_gpus=assigned_gpus)
+        except Exception as exc:
+            self._strata_meta['state'] = 'ERROR'
+            return _result(False, str(exc))
+        self._strata_meta = {
+            'profile_id': profile.id,
+            'model_id': profile.backend_model_id,
+            'host': bind_host,
+            'local_host': local_host,
+            'port': port,
+            'executable': argv[0],
+            'config_path': getattr(profile, 'strata_config', '') or '',
+            'state': 'STARTING',
+        }
+        supervisor.start(STRATA_KEY, argv, cwd=cwd, env=env, visible=False)
+        engine = StrataEngine(f'http://{local_host}:{port}')
+        timeout_sec = max(int(getattr(profile, 'startup_timeout', 240) or 240), 90)
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            if not supervisor.status(STRATA_KEY)['running']:
+                self._strata_meta['state'] = 'ERROR'
+                tail = supervisor.tail(STRATA_KEY, limit=8000)
+                parsed = parse_strata_log(tail)
+                log_path = supervisor.records.get(STRATA_KEY, {}).get('log', '')
+                err_detail = '; '.join(parsed.get('errors') or [])
+                if err_detail:
+                    return _result(False, tr('Strata завершился с ошибкой: {error}. Журнал: {log}', error=err_detail, log=log_path))
+                return _result(False, tr('Strata завершился до готовности (порт {port}). Журнал: {log}', port=port, log=log_path))
+            if engine.is_online():
+                self._strata_meta['state'] = 'READY'
+                info = self.strata_info(True)
+                extra = (' ' + tr('Доступ из сети: {urls}', urls=', '.join(info['lan_urls']))) if info['lan_urls'] else ''
+                return _result(True, tr('Strata запущен: {url} (PID {pid}).', url=info['api_url'], pid=info['pid']) + extra,
+                    Info=info, Warnings=warnings)
+            time.sleep(0.5)
+        self.stop_strata()
+        self._strata_meta['state'] = 'ERROR'
+        return _result(False, tr('Strata не ответил за {seconds} секунд на http://{host}:{port}/v1/models. Журнал: {log}',
+            seconds=timeout_sec, host=local_host, port=port, log=supervisor.records.get(STRATA_KEY, {}).get('log', '')))
+
+    def stop_strata(self):
+        local_host = strata_local_host(self._strata_meta.get('host'))
+        port = int(self._strata_meta.get('port') or 9393)
+        if not supervisor.status(STRATA_KEY)['running'] and not self.is_strata_running(local_host, port):
+            self._strata_meta['state'] = 'STOPPED'
+            return _result(True, tr('Strata уже остановлен.'))
+        if self.is_strata_running(local_host, port) and not supervisor.status(STRATA_KEY)['owned']:
+            pid = self._listener_port(port)[0]
+            return _result(False, tr('Strata на http://{host}:{port} запущен не Station{pid}. Остановите его вручную.',
+                host=local_host, port=port, pid=f' (PID {pid})' if pid else ''))
+        pid = supervisor.status(STRATA_KEY)['pid']
+        result = supervisor.stop(STRATA_KEY, timeout=10)
+        if result['success']:
+            release_deadline = time.monotonic() + 5.0
+            while time.monotonic() < release_deadline and self._is_port_listening(port):
+                time.sleep(0.2)
+            self._strata_meta['state'] = 'STOPPED'
+            return _result(True, tr('Strata остановлен (PID {pid}), порт {port} и память освобождены.', pid=pid, port=port))
+        return _result(False, tr('Не удалось остановить Strata (PID {pid}): {error}', pid=pid, error=result['message']))
 
     def stop_seppia(self):
         local_host = seppia_local_host(self._seppia_meta.get('host'))
@@ -319,6 +457,11 @@ class ProcessManager:
     def free_gpu(self):
         # No kill-by-name fallback. Backend API manages its own models.
         ok = True
+        if supervisor.status(STRATA_KEY)['running'] or self.is_strata_running():
+            if supervisor.status(STRATA_KEY)['owned']:
+                ok = self.stop_strata()['Success'] and ok
+            else:
+                return False
         if supervisor.status(SEPPIA_KEY)['running'] or self.is_seppia_running():
             if supervisor.status(SEPPIA_KEY)['owned']:
                 ok = self.stop_seppia()['Success']

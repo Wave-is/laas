@@ -1,5 +1,19 @@
 # Work log
 
+## 2026-12-26 — Универсальная интеграция движка Strata (`v0.2.0-beta.48`)
+
+1. **Живой smoke-тест Strata `v0.2.44` (build `0.1.96`) на свободных GPU (2× RTX A5000 WDDM)**:
+   - Установлен подписанный официальный Strata Terminal (`C:\Users\iswav\AppData\Local\Strata\terminal\current\bin\strata.cmd`).
+   - Проверен запуск `Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M` (`54.4 GB`, `C:\AI\Strata\strata-flash-next-c.json`): готовность за ~`18–26s`, контекст `524288`, `4864` эксперта в `12.06 GiB VRAM`, генерация **`69.7–71.0 tok/s`**, попадание в кэш экспертов **`92.2%`**. Тестовый процесс чисто остановлен.
+   - `strata.cmd update --check` отметил доступность обновления signed engine `0.1.39 → 0.1.94 windows-x86_64-cuda-cuda13` (`548 MB`, опционально).
+
+2. **Интеграция в LAAS (`v0.2.0-beta.48`)**:
+   - `src/engines/strata.py`: адаптер с честным `detect_strata()`, поиском `strata-*.json`, поддержкой Strata Terminal (прямой запуск встроенного `python/python.exe` + `strata.py` без `.cmd`-обёртки для совместимости с `supervisor.start()`) и legacy `serve/server.py`, привязкой к глобальному переключателю LAN/local-only, парсингом логов (`tok/s`, `expert cache hit`) и полной реализацией `BaseEngine` (`is_online`, `list_models`, `get_active_model`, `switch_model`, `unload_models`, `get_status`).
+   - `src/profiles_schema.py`, `src/validation.py`, `src/model_backend.py`, `src/compatibility.py`, `src/model_library.py`: добавлены поля `strata_executable`, `strata_config`, `strata_host`, `strata_port`, валидация порта, исключение `strata` из компиляции `llama-swap.yaml`, проверка конфига `.json` и честная диагностика установки.
+   - `src/process_manager.py`, `src/watchdog.py`, `src/gpu_modes.py`, `src/agents/local_provider.py`: управление жизненным циклом `service:strata`, взаимоисключающая остановка `llama-swap`/`seppia`/`strata` при переключении движка или режима GPU, фикс `host=local_host` в сообщении таймаута `start_seppia`.
+   - `src/ui/pages/model_dialogs.py`, `src/ui/pages/models.py`, `src/ui/tray_controls.py`, `src/ui/control_center.py`: 3-позиционный переключатель движка (`llama.cpp` / `seppia` / `Strata`), секция Strata в диалоге модели, кнопка «Добавить (Strata)», статус в Настройках и трее, ссылка на официальные релизы при отсутствии установки.
+   - `locales/en/strata.json`, `locales/uk/strata.json`, `tests/test_strata.py`: полная локализация EN/UK и модульные тесты.
+
 ## 2026-12-26 — Надёжное гашение экрана (`SendMessageTimeoutW`) и резервный возврат мониторов (`v0.2.0-beta.47`)
 
 1. **Диагностика**:

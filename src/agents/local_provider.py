@@ -10,17 +10,19 @@ def provider_id(model):
 
 
 def provider_record(model):
-    is_seppia = getattr(model, 'provider_type', 'llama_cpp') == 'seppia'
+    provider = getattr(model, 'provider_type', 'llama_cpp')
+    is_seppia = provider == 'seppia'
+    is_strata = provider == 'strata'
     endpoint = getattr(model, 'effective_endpoint', model.endpoint)
     vision_on = bool(model.vision and model.qualified) or (
         is_seppia and getattr(model, 'seppia_vision_mode', 'off') in ('on', 'auto')
     )
-    max_tokens = min(16384 if is_seppia else 4096, max(1, model.context // 4))
+    max_tokens = min(16384 if (is_seppia or is_strata) else 4096, max(1, model.context // 4))
     return {
         'baseUrl': endpoint, 'api': 'openai-completions', 'apiKey': effective_api_key(),
         'models': [{
             'id': model.backend_model_id, 'name': model.name,
-            'reasoning': True if is_seppia else bool(getattr(model, 'reasoning', False)),
+            'reasoning': True if (is_seppia or is_strata) else bool(getattr(model, 'reasoning', False)),
             'input': ['text', 'image'] if vision_on else ['text'],
             'contextWindow': model.context,
             'maxTokens': max_tokens,

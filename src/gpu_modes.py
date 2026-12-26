@@ -223,6 +223,10 @@ class ProfileExecutionManager:
 
     def _execute_plan(self, plan, top, changes, gpu_profile_id=None):
         use_service = gpu_service_client.is_service_running()
+        if supervisor.status('service:strata').get('running') or getattr(pm, 'is_strata_running', lambda: False)():
+            stopped_strata = pm.stop_strata()
+            if not stopped_strata['Success']:
+                return {'Success': False, 'Message': tr('{reason} Затем повторите переключение GPU.', reason=stopped_strata['Message'])}
         if supervisor.status('service:seppia').get('running') or getattr(pm, 'is_seppia_running', lambda: False)():
             stopped_seppia = pm.stop_seppia()
             if not stopped_seppia['Success']:
@@ -389,6 +393,57 @@ class ProfileExecutionManager:
                     return {'Success': False, 'Message': str(exc)}
             top = self.get_current_topology()
             hw_profile = self.get_active_gpu_profile()
+            if model.provider_type == 'strata':
+                from .engines.strata import find_strata_executable
+                strata_exe = find_strata_executable(getattr(model, 'strata_executable', ''))
+                signature = launch_signature(model, hw_profile, strata_exe and str(strata_exe), top)
+                host = (getattr(model, 'strata_host', '') or '127.0.0.1').strip()
+                port = int(getattr(model, 'strata_port', 9393) or 9393)
+                if auto_start and config.get('active_model_signature') == signature and supervisor.status('service:strata')['owned'] and getattr(pm, 'is_strata_running', lambda *_: False)(host, port):
+                    config.set('active_model_profile', model.id)
+                    return {'Success': True, 'Message': tr('Модель «{name}» уже загружена (Strata): {url}, id «{model_id}»',
+                        name=model.name, url=model.effective_endpoint, model_id=model.backend_model_id)}
+                if auto_start:
+                    stopped_any = False
+                    if pm.is_llama_swap_running():
+                        if not supervisor.status('service:llama-swap')['owned']:
+                            return {'Success': False, 'Message': tr('{status}. Остановите llama-swap перед запуском Strata.', status=pm.describe())}
+                        stopped = pm.stop_llama_swap()
+                        if not stopped['Success']:
+                            return stopped
+                        self.engine._active_model = None
+                        stopped_any = True
+                    if supervisor.status('service:seppia').get('running') or getattr(pm, 'is_seppia_running', lambda: False)():
+                        stopped_seppia = pm.stop_seppia()
+                        if not stopped_seppia['Success']:
+                            return stopped_seppia
+                        stopped_any = True
+                    if supervisor.status('service:strata').get('running') or getattr(pm, 'is_strata_running', lambda *_: False)(host, port):
+                        stopped_strata = pm.stop_strata()
+                        if not stopped_strata['Success']:
+                            return stopped_strata
+                        stopped_any = True
+                    if stopped_any:
+                        config.update({'active_model_profile': 'none', 'active_preset': None})
+                        hardware.reinit()
+                        top = topology_engine.discover_live(force=True)
+                evaluation = compatibility_evaluator.evaluate(model, top, hw_profile)
+                if not evaluation.can_run:
+                    return {'Success': False, 'Message': evaluation.summary, 'Evaluation': evaluation.to_dict()}
+                if not auto_start:
+                    config.set('selected_model_profile', model.id)
+                    return {'Success': True, 'Message': tr('Модель «{name}» выбрана (Strata); сервер не запускался', name=model.name)}
+                started = pm.start_strata(model, assigned_gpus=evaluation.assigned_gpus)
+                if not started.get('Success'):
+                    config.update({'active_model_profile': 'none', 'active_preset': None})
+                    return started
+                config.update({'active_model_profile': model.id, 'selected_model_profile': model.id,
+                    'active_model_signature': signature, 'active_preset': None})
+                gpus = ', '.join(f'GPU {g.index}' for g in evaluation.assigned_gpus) or 'auto'
+                warnings = list(evaluation.warnings) + list(started.get('Warnings') or [])
+                return {'Success': True, 'Message': tr('Модель «{name}» загружена через Strata ({gpus}) и отвечает: {url}, id «{model_id}»',
+                    name=model.name, gpus=gpus, url=model.effective_endpoint, model_id=model.backend_model_id),
+                    'Evaluation': evaluation.to_dict(), 'Warnings': warnings}
             if model.provider_type == 'seppia':
                 from .engines.seppia import find_seppia_executable
                 seppia_exe = find_seppia_executable(model.seppia_executable)
@@ -414,6 +469,11 @@ class ProfileExecutionManager:
                         if not stopped_seppia['Success']:
                             return stopped_seppia
                         stopped_any = True
+                    if supervisor.status('service:strata').get('running') or getattr(pm, 'is_strata_running', lambda: False)():
+                        stopped_strata = pm.stop_strata()
+                        if not stopped_strata['Success']:
+                            return stopped_strata
+                        stopped_any = True
                     if stopped_any:
                         config.update({'active_model_profile': 'none', 'active_preset': None})
                         hardware.reinit()
@@ -435,6 +495,13 @@ class ProfileExecutionManager:
                 return {'Success': True, 'Message': tr('Модель «{name}» загружена через seppia ({gpus}) и отвечает: {url}, id «{model_id}»',
                     name=model.name, gpus=gpus, url=model.effective_endpoint, model_id=model.backend_model_id),
                     'Evaluation': evaluation.to_dict(), 'Warnings': warnings}
+            if auto_start and (supervisor.status('service:strata').get('running') or getattr(pm, 'is_strata_running', lambda: False)()):
+                stopped_strata = pm.stop_strata()
+                if not stopped_strata['Success']:
+                    return stopped_strata
+                config.update({'active_model_profile': 'none', 'active_preset': None})
+                hardware.reinit()
+                top = topology_engine.discover_live(force=True)
             if auto_start and (supervisor.status('service:seppia').get('running') or getattr(pm, 'is_seppia_running', lambda: False)()):
                 stopped_seppia = pm.stop_seppia()
                 if not stopped_seppia['Success']:
@@ -516,13 +583,17 @@ class ProfileExecutionManager:
             raise RuntimeError(model_server.describe_missing_runtime())
         return compile_swap(list(profile_storage.model_profiles.values()), topology, hw_profile, str(server_exe))
     def start_backend(self):
-        """Start the model server for the selected engine (seppia or llama-swap)."""
+        """Start the model server for the selected engine (strata, seppia, or llama-swap)."""
         selected_id = config.get('selected_model_profile') or config.get('active_model_profile')
         profile = profile_storage.get_model_profile(selected_id) if selected_id else None
-        if profile and profile.id != 'none' and profile.provider_type == 'seppia':
+        if profile and profile.id != 'none' and profile.provider_type in ('seppia', 'strata'):
             return self.apply_model_profile_only(profile.id, auto_start=True)
         with self._lock:
             try:
+                if supervisor.status('service:strata').get('running') or getattr(pm, 'is_strata_running', lambda: False)():
+                    stopped_strata = pm.stop_strata()
+                    if not stopped_strata['Success']:
+                        return stopped_strata
                 if supervisor.status('service:seppia').get('running') or getattr(pm, 'is_seppia_running', lambda: False)():
                     stopped_seppia = pm.stop_seppia()
                     if not stopped_seppia['Success']:
@@ -544,17 +615,21 @@ class ProfileExecutionManager:
                 return {'Success': False, 'Message': str(exc)}
     def stop_backend(self):
         with self._lock:
-            seppia_res = None
+            extra_res = None
+            if supervisor.status('service:strata').get('running') or getattr(pm, 'is_strata_running', lambda: False)():
+                extra_res = pm.stop_strata()
+                if not extra_res['Success']:
+                    return extra_res
             if supervisor.status('service:seppia').get('running') or getattr(pm, 'is_seppia_running', lambda: False)():
-                seppia_res = pm.stop_seppia()
-                if not seppia_res['Success']:
-                    return seppia_res
+                extra_res = pm.stop_seppia()
+                if not extra_res['Success']:
+                    return extra_res
             result = pm.stop_llama_swap()
             if result['Success']:
                 self.engine._active_model = None
                 config.update({'active_model_profile': 'none', 'active_preset': None})
-                if seppia_res and not pm.is_llama_swap_running():
-                    return seppia_res
+                if extra_res and not pm.is_llama_swap_running():
+                    return extra_res
             return result
     def apply_preset(self, preset_id):
         with self._lock:

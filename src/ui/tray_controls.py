@@ -96,7 +96,8 @@ class TrayControls:
         services.append(command(tr('Настроить службы…'), 'page', 'services'))
         engine_sub = Item(tr('Движок'), Menu(
             command('llama.cpp', 'switch_engine', 'llama_cpp', enabled=enabled),
-            command('seppia', 'switch_engine', 'seppia', enabled=enabled)))
+            command('seppia', 'switch_engine', 'seppia', enabled=enabled),
+            command('Strata', 'switch_engine', 'strata', enabled=enabled)))
         model_items = (models or [Item(tr('Добавьте профиль модели'), None, enabled=False)]) + [
             Menu.SEPARATOR, engine_sub, Menu.SEPARATOR,
             command(tr('Выгрузить модель'), 'model', 'none', enabled=enabled)]
@@ -165,9 +166,10 @@ class TrayControls:
         info = getattr(self, 'backend_info', None)
         if not info:
             return tr('Сервер моделей: проверка…')
-        if info.get('engine') == 'seppia':
+        if info.get('engine') in ('seppia', 'strata'):
+            eng = 'Strata' if info.get('engine') == 'strata' else 'seppia'
             if info.get('starting'):
-                return tr('seppia: запуск / загрузка…')
+                return tr('{engine}: запуск / загрузка…', engine=eng)
             if info.get('online'):
                 live = info.get('live_metrics') or {}
                 stats = []
@@ -178,8 +180,8 @@ class TrayControls:
                 if live.get('cache_hit_pct') is not None:
                     stats.append(f"cache {live['cache_hit_pct']:.0f}%")
                 suffix = (' · ' + ' '.join(stats)) if stats else ''
-                return tr('seppia: работает ({address})', address=info.get('listen') or info.get('url', '')) + suffix
-            return tr('seppia: остановлен')
+                return tr('{engine}: работает ({address})', engine=eng, address=info.get('listen') or info.get('url', '')) + suffix
+            return tr('{engine}: остановлен', engine=eng)
         return pm.describe(info)
 
     def _gpu_tray_text(self, uuid):

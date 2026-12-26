@@ -38,6 +38,32 @@ class CompatibilityEvaluator:
                 errors.append(tr('Endpoint модели не задан.'))
             transport = 'HTTP'
             return result()
+        if model.provider_type == 'strata':
+            from .engines.strata import detect_strata
+            cfg_path = (getattr(model, 'strata_config', '') or '').strip()
+            if not cfg_path:
+                errors.append(tr('Не указан файл конфигурации Strata (.json).'))
+            elif not topology.is_simulated and not Path(cfg_path).is_file():
+                errors.append(tr('Файл конфигурации Strata не найден: {path}', path=cfg_path))
+            if not topology.is_simulated:
+                info = detect_strata(getattr(model, 'strata_executable', '') or None)
+                if not info['installed']:
+                    errors.append(tr('Strata не установлена. Установите официальный релиз ({url}) или укажите путь к strata.cmd / strata.exe.', url=info['releases_url']))
+            if model.allowed_hardware_profiles and (not gpu_profile or gpu_profile.id not in model.allowed_hardware_profiles):
+                errors.append(tr('Выбранный аппаратный профиль не разрешён для этой модели.'))
+            if topology.discovery_error:
+                unknown.append(tr('Опрос оборудования не завершён: {error}', error=topology.discovery_error))
+            assigned = self._resolve_assigned_gpus(model, topology, gpu_profile)
+            if model.gpu_selection_policy == 'explicit_uuid_list':
+                wanted = {s.lower() for s in model.explicit_gpu_uuids}
+                if not wanted or wanted != {g.uuid.lower() for g in assigned}:
+                    errors.append(tr('Явно выбранные GPU отсутствуют, исключены или несовместимы с backend.'))
+            if any(g.display_active is True for g in assigned):
+                warnings.append(tr('На выбранной GPU активен рабочий стол Windows; учитывайте графическую нагрузку.'))
+            if model.status in ('manual', 'experimental') or not model.qualified:
+                warnings.append(tr('Модель ещё не квалифицирована smoke-тестом Station.'))
+            transport = 'Strata'
+            return result()
         weights = resolve_model_file(model.weights_path)
         mmproj = resolve_model_file(model.mmproj_path)
         if not model.weights_path:

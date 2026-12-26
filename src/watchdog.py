@@ -13,7 +13,9 @@ from pathlib import Path
 from .i18n import tr
 
 KEY = 'service:llama-swap'
+KEY = 'service:llama-swap'
 SEPPIA_KEY = 'service:seppia'
+STRATA_KEY = 'service:strata'
 log = logging.getLogger(__name__)
 
 
@@ -227,18 +229,22 @@ def create_watchdog(is_busy=lambda: False, notify=None):
         return False
 
     def stop_active_server():
+        if supervisor.status(STRATA_KEY)['running']:
+            return pm.stop_strata()
         if supervisor.status(SEPPIA_KEY)['running']:
             return pm.stop_seppia()
         return pm.stop_llama_swap()
 
     def active_address():
+        if STRATA_KEY in supervisor.records:
+            return pm.strata_info(online=False)['api_url']
         if SEPPIA_KEY in supervisor.records:
             return pm.seppia_info(online=False)['api_url']
         return model_server.api_url()
 
     return ModelServerWatchdog(
-        record_exists=lambda: KEY in supervisor.records or SEPPIA_KEY in supervisor.records,
-        process_alive=lambda: supervisor.status(KEY)['running'] or supervisor.status(SEPPIA_KEY)['running'],
+        record_exists=lambda: KEY in supervisor.records or SEPPIA_KEY in supervisor.records or STRATA_KEY in supervisor.records,
+        process_alive=lambda: supervisor.status(KEY)['running'] or supervisor.status(SEPPIA_KEY)['running'] or supervisor.status(STRATA_KEY)['running'],
         load_model=gpu_mode_manager.apply_model_profile_only,
         start_server=gpu_mode_manager.start_backend,
         stop_server=stop_active_server,

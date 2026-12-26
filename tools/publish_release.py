@@ -66,17 +66,17 @@ def main():
         'name': f'Local Agent AI Station {VERSION}',
         'body': (
             '### English\n'
-            '- **Renamed «Displays» → «Monitors»** in the sidebar, page headings, and tray menu.\n'
-            '- **Primary Monitor Selection**: Pick any active monitor on the **Monitors** page and click **Make primary** (shifts Windows CCD coordinates to `(0, 0)` while keeping relative positions and rotations).\n'
-            '- **Disable Secondary Monitors / Enable All Monitors**: Available both on the **Monitors** page and in the tray **Monitors** submenu. Turns off desktop extension so only the primary monitor remains active (blanking secondary screens) while auto-saving the previous multi-monitor layout for 1-click restore.\n\n'
+            '- **Universal Strata Engine Support (`v0.2.0-beta.48`)**: Added full support for `Niko1221/Strata` (official Strata Terminal and legacy `serve/server.py`) alongside `llama.cpp` and `seppia`, with honest detection, `.json` config picker, global LAN/local-only toggle support, 3-way Dashboard/tray engine switch, process lifecycle coordination, and live `tok/s` / expert-cache metrics.\n'
+            '- **Display Power-Off & Restore Fixes (`v0.2.0-beta.47`)**: Switched **Turn off screen** to `SendMessageTimeoutW` (`SMTO_ABORTIFHUNG`, `0.85s` delay) for reliable blanking on Windows 11, added `QDC_ALL_PATHS` fallback when restoring all monitors, and added tray error notifications.\n'
+            '- **Monitors Controls (`v0.2.0-beta.46`)**: Renamed **Displays** → **Monitors**, added primary monitor selection, and added **Disable secondary monitors** / **Enable all monitors** in UI and tray with automatic multi-monitor layout backup.\n\n'
             '### Русский\n'
-            '- **Раздел и подменю трея переименованы: «Экраны» → «Мониторы»**.\n'
-            '- **Выбор основного монитора**: на вкладке **«Мониторы»** можно выбрать любой активный монитор и нажать **«Сделать основным»** (сдвиг координат Windows CCD в `(0, 0)` с сохранением раскладки и поворотов).\n'
-            '- **«Отключить вторичные мониторы» и «Включить все мониторы»**: доступны и на вкладке **«Мониторы»**, и в подменю трея. Отключают расширение рабочего стола и полностью гасят вторичные экраны, автоматически сохраняя прошлую схему для возврата в 1 клик.\n\n'
+            '- **Универсальная поддержка движка Strata (`v0.2.0-beta.48`)**: добавлен третий независимый движок `Niko1221/Strata` (официальный Strata Terminal и legacy `serve/server.py`) наряду с `llama.cpp` и `seppia` — честное обнаружение, выбор `.json`-конфига, общий переключатель LAN/local-only, 3-позиционный переключатель на Dashboard и в трее, корректная остановка прежнего сервера и живые метрики `tok/s` / кэш экспертов.\n'
+            '- **Надёжное гашение экрана и возврат мониторов (`v0.2.0-beta.47`)**: перевод «Погасить экран» на `SendMessageTimeoutW` (`SMTO_ABORTIFHUNG`, задержка `0.85с`) для Windows 11, резервное восстановление мониторов через `QDC_ALL_PATHS` и уведомления об ошибках в трее.\n'
+            '- **Раздел «Мониторы» (`v0.2.0-beta.46`)**: переименование «Экраны» → «Мониторы», выбор основного монитора, команды «Отключить вторичные мониторы» и «Включить все мониторы» в UI и трее с автосохранением предыдущей схемы.\n\n'
             '### Українська\n'
-            '- **Розділ і підменю трею перейменовано: «Екрани» → «Монітори»**.\n'
-            '- **Вибір основного монітора**: на вкладці **«Монітори»** можна призначити будь-який активний монітор основним через Windows CCD.\n'
-            '- **«Вимкнути вторинні монітори» та «Увімкнути всі монітори»**: доступні у вікні й у треї, автоматично зберігаючи попередню схему для повернення в 1 клік.'
+            '- **Універсальна підтримка рушія Strata (`v0.2.0-beta.48`)**: додано третій незалежний рушій `Niko1221/Strata` (офіційний Strata Terminal і legacy `serve/server.py`) поруч із `llama.cpp` і `seppia` — чесне виявлення, вибір `.json`-конфігу, спільний перемикач LAN/local-only, 3-позиційний перемикач на Dashboard і в треї, коректна зупинка попереднього сервера та живі метрики.\n'
+            '- **Надійне гасіння екрана та відновлення моніторів (`v0.2.0-beta.47`)**: переведено «Погасити екран» на `SendMessageTimeoutW` (`SMTO_ABORTIFHUNG`, затримка `0.85с`), додано резервне відновлення через `QDC_ALL_PATHS` та сповіщення про помилки в треї.\n'
+            '- **Розділ «Монітори» (`v0.2.0-beta.46`)**: перейменування «Екрани» → «Монітори», вибір основного монітора, «Вимкнути вторинні монітори» та «Увімкнути всі монітори» у вікні й у треї.'
         ),
         'draft': False,
         'prerelease': False,

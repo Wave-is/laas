@@ -40,6 +40,9 @@ def validate_registry(filename, rows, *, strict=True, unknown_fields=None):
             seppia_port = row.get('seppia_port', 8080)
             if type(seppia_port) is not int or not 1 <= seppia_port <= 65535:
                 raise ValueError(tr('seppia_port: нужен порт от 1 до 65535'))
+            strata_port = row.get('strata_port', 9393)
+            if type(strata_port) is not int or not 1 <= strata_port <= 65535:
+                raise ValueError(tr('strata_port: нужен порт от 1 до 65535'))
             if row.get('seppia_vram_budget', 'auto') not in ('auto', '6gb', '8gb', '12gb', '16gb', '24gb', 'off', ''):
                 raise ValueError(tr('Недопустимое значение seppia_vram_budget'))
             if row.get('seppia_kv_quant', 'seal2') not in ('seal2', 'seal3', 'seal4', 'fp8', 'int8', 'bf16'):
