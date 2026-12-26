@@ -1,6 +1,12 @@
 # Development handoff
 
-## Текущая работа — обновление движков `seppia v0.8.3`, `llama.cpp b13644`, `llama-swap v286` (`v0.2.0-beta.45`, 2026-12-23)
+## Текущая работа — раздел «Мониторы», выбор основного и отключение вторичных мониторов (`v0.2.0-beta.46`, 2026-12-26)
+- **Цель**: Переименовать раздел и подменю трея «Экраны» → «Мониторы», добавить выбор основного монитора Windows (`set_primary_monitor`) и команды «Отключить вторичные мониторы» / «Включить все мониторы» через Windows CCD (`SetDisplayConfig`) с автосохранением предыдущей многомониторной схемы.
+- **Этап**: Код и тесты готовы (`12 passed` в `test_display_profiles.py` и `test_i18n.py`); выполняется сборка и публикация `v0.2.0-beta.46`.
+- **Следующий конкретный шаг**: Завершить `build_installer.ps1`, проверить `--doctor`, опубликовать `v0.2.0-beta.46` как Latest на GitHub и обновить локальный ПК через `Update-x64.exe`.
+- **Критерий завершения**: Полный `pytest` и `10` проверок C# helper пройдены, релиз `v0.2.0-beta.46` опубликован как Latest (`prerelease: False`) с 6 ассетами, локальный ПК работает на `0.2.0-beta.46`.
+
+## История — обновление движков `seppia v0.8.3`, `llama.cpp b13644`, `llama-swap v286` (`v0.2.0-beta.45`, 2026-12-23)
 - **Цель**: Обновить движки на этом ПК и в автономном релизе на GitHub до актуальных версий (`sfumato-ai/seppia v0.8.3 cu134` для устранения `invalid_logits` и багов Qwen4/DFlash2/SealKV/VMM, `ggml-org/llama.cpp b13644 CUDA 13.5`, `mostlygeek/llama-swap v286`).
 - **Этап**: Завершено. Релиз `v0.2.0-beta.45` (коммит `8dacb20a91a4b019e5c47ec289c77bad4ce9cad3`, Release ID `494227489`) опубликован на GitHub как Latest (`prerelease: False`): https://github.com/Wave-is/laas/releases/tag/v0.2.0-beta.45.
 - **Следующий конкретный шаг**: Запустить профиль `qwen4-35b-a3b-uncensored-single-tcc` на `seppia v0.8.3` и убедиться в отсутствии `invalid_logits` на длинном контексте (при повторении — сменить `seppia_kv_quant` с `seal2` на `seal4`/`fp8`).

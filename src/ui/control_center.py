@@ -60,7 +60,7 @@ def result_message(value):
 PAGE_IDS = ('station', 'hardware', 'displays', 'models', 'cluster', 'agents', 'services', 'monitoring', 'logs', 'startup', 'schedules', 'maintenance', 'settings')
 
 def page_title(page_id):
-    return {'station': tr('Станция'), 'hardware': tr('Оборудование'), 'displays': tr('Экраны'), 'models': tr('Модели'), 'cluster': tr('LLM-кластер'),
+    return {'station': tr('Станция'), 'hardware': tr('Оборудование'), 'displays': tr('Мониторы'), 'models': tr('Модели'), 'cluster': tr('LLM-кластер'),
             'agents': tr('Агенты'), 'services': tr('Службы'), 'monitoring': tr('Мониторинг'), 'logs': tr('Журналы'),
             'startup': tr('Автозапуск'), 'schedules': tr('Расписания'), 'maintenance': tr('Обслуживание'),
             'settings': tr('Настройки')}.get(page_id, page_id)
@@ -1846,6 +1846,27 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
         elif action == 'display_profile':
             from ..display_profiles import display_profile_manager
             res = display_profile_manager.apply_profile(value)
+            if hasattr(self, 'status_label'):
+                self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
+            if res.get('Success') and hasattr(self, '_refresh_displays_page'):
+                self.after(700, self._refresh_displays_page)
+        elif action == 'display_only_primary':
+            from ..display_profiles import display_profile_manager
+            res = display_profile_manager.disable_secondary_monitors()
+            if hasattr(self, 'status_label'):
+                self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
+            if res.get('Success') and hasattr(self, '_refresh_displays_page'):
+                self.after(700, self._refresh_displays_page)
+        elif action == 'display_restore_all':
+            from ..display_profiles import display_profile_manager
+            res = display_profile_manager.restore_all_monitors()
+            if hasattr(self, 'status_label'):
+                self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
+            if res.get('Success') and hasattr(self, '_refresh_displays_page'):
+                self.after(700, self._refresh_displays_page)
+        elif action == 'display_set_primary':
+            from ..display_profiles import display_profile_manager
+            res = display_profile_manager.set_primary_monitor(value)
             if hasattr(self, 'status_label'):
                 self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
             if res.get('Success') and hasattr(self, '_refresh_displays_page'):

@@ -3,7 +3,12 @@ import tkinter as tk
 from tkinter import messagebox
 import customtkinter as ctk
 
-from ...display_profiles import display_profile_manager, capture_current_layout, format_monitor_short
+from ...display_profiles import (
+    display_profile_manager,
+    capture_current_layout,
+    format_monitor_short,
+    monitor_identity_key,
+)
 from ...i18n import tr
 from ...paths import APP_NAME
 from ..common import BG, PANEL, EDGE, TEXT, MUTED, ACCENT, WARNING
@@ -12,13 +17,13 @@ GPU_PALETTE = ['#56d6b1', '#7aa7ff', '#f8ad88', '#d58cf0', '#f2d06b']
 
 
 class DisplaysPage:
-    """Mixin for ControlCenter providing the 'Экраны' page."""
+    """Mixin for ControlCenter providing the 'Мониторы' page."""
 
     def _build_displays(self):
         page = self.page('displays')
         header = self.card(
             page,
-            tr('Схема экранов и профили'),
+            tr('Схема мониторов и профили'),
             tr('Сохраните текущее расположение, ориентацию (поворот) и основной монитор. '
                'При переподключении кабелей между Intel и NVIDIA схему можно вернуть в 1 клик здесь или из трея.'),
         )
@@ -26,11 +31,43 @@ class DisplaysPage:
         self.display_profile_name = ctk.CTkEntry(
             ctrl,
             width=300,
-            placeholder_text=tr('Название профиля (например: Все 3 экрана)'),
+            placeholder_text=tr('Название профиля (например: Все 3 монитора)'),
         )
         self.display_profile_name.pack(side='left', padx=(0, 10), pady=6)
         self.button(ctrl, tr('Сохранить текущую схему'), self._save_display_profile, True, width=220)
         self.button(ctrl, tr('Обновить'), self._refresh_displays_page, width=110)
+
+        primary_card = self.card(
+            page,
+            tr('Основной монитор и отключение вторичных'),
+            tr('Выберите основной монитор Windows. Команда «Отключить вторичные мониторы» убирает расширение рабочего стола и полностью гасит остальные мониторы; текущая схема автоматически сохраняется для возврата.'),
+        )
+        prow = self.row(primary_card)
+        self._monitor_label_to_key = {}
+        self.primary_monitor_combo = ctk.CTkOptionMenu(
+            prow,
+            values=['—'],
+            width=310,
+            height=34,
+            fg_color='#111b25',
+            button_color=EDGE,
+            dropdown_fg_color=PANEL,
+        )
+        self.primary_monitor_combo.pack(side='left', padx=(0, 10), pady=(0, 10))
+        ctk.CTkButton(
+            prow, text=tr('Сделать основным'), width=160, height=34, fg_color=EDGE,
+            command=self._set_selected_primary_monitor,
+        ).pack(side='left', padx=(0, 8), pady=(0, 10))
+        ctk.CTkButton(
+            prow, text=tr('Отключить вторичные мониторы'), width=230, height=34,
+            fg_color='#3a2428', hover_color='#553036',
+            command=self._disable_secondary_monitors,
+        ).pack(side='left', padx=(0, 8), pady=(0, 10))
+        ctk.CTkButton(
+            prow, text=tr('Включить все мониторы'), width=190, height=34,
+            fg_color=ACCENT, text_color=BG,
+            command=self._restore_all_monitors,
+        ).pack(side='left', pady=(0, 10))
 
         self.display_canvas_card = ctk.CTkFrame(page, fg_color=PANEL, corner_radius=12, border_color=EDGE, border_width=1)
         self.display_canvas_card.pack(fill='x', pady=(0, 10))
@@ -81,9 +118,10 @@ class DisplaysPage:
             monitors = capture_current_layout(self._adapter_name_map())
         except Exception as exc:
             monitors = []
-            self.display_list_label.configure(text=tr('Не удалось прочитать схему экранов: {error}', error=exc), text_color=WARNING)
+            self.display_list_label.configure(text=tr('Не удалось прочитать схему мониторов: {error}', error=exc), text_color=WARNING)
         self._current_monitors = monitors
         self._draw_display_canvas(monitors)
+        self._refresh_primary_combo(monitors)
         if monitors:
             lines = []
             for m in monitors:
@@ -97,6 +135,64 @@ class DisplaysPage:
         elif not self.display_list_label.cget('text'):
             self.display_list_label.configure(text=tr('Активные мониторы не обнаружены.'), text_color=MUTED)
         self._render_display_profiles()
+
+    def _refresh_primary_combo(self, monitors):
+        combo = getattr(self, 'primary_monitor_combo', None)
+        if combo is None or not combo.winfo_exists():
+            return
+        mapping = {}
+        labels = []
+        primary_label = None
+        for m in monitors:
+            star = '★ ' if m.get('primary') else ''
+            gdi = f" ({m['gdi_name']})" if m.get('gdi_name') else ''
+            label = f"{star}{format_monitor_short(m)}{gdi}"
+            # Guarantee unique labels for identical panels.
+            base_label = label
+            idx = 2
+            while label in mapping:
+                label = f'{base_label} #{idx}'
+                idx += 1
+            mapping[label] = monitor_identity_key(m)
+            labels.append(label)
+            if m.get('primary') and primary_label is None:
+                primary_label = label
+        self._monitor_label_to_key = mapping
+        if labels:
+            combo.configure(values=labels, state='normal')
+            combo.set(primary_label or labels[0])
+        else:
+            combo.configure(values=['—'], state='disabled')
+            combo.set('—')
+
+    def _selected_primary_key(self):
+        combo = getattr(self, 'primary_monitor_combo', None)
+        if combo is None or not combo.winfo_exists():
+            return None
+        return getattr(self, '_monitor_label_to_key', {}).get(combo.get())
+
+    def _set_selected_primary_monitor(self):
+        key = self._selected_primary_key()
+        if not key:
+            messagebox.showwarning(APP_NAME, tr('Выберите активный монитор.'), parent=self)
+            return
+        res = display_profile_manager.set_primary_monitor(key)
+        self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
+        if res.get('Success'):
+            self.after(700, self._refresh_displays_page)
+
+    def _disable_secondary_monitors(self):
+        key = self._selected_primary_key()
+        res = display_profile_manager.disable_secondary_monitors(primary_key=key)
+        self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
+        if res.get('Success'):
+            self.after(700, self._refresh_displays_page)
+
+    def _restore_all_monitors(self):
+        res = display_profile_manager.restore_all_monitors()
+        self.status_label.configure(text=res.get('Message', ''), text_color=ACCENT if res.get('Success') else WARNING)
+        if res.get('Success'):
+            self.after(700, self._refresh_displays_page)
 
     def _draw_display_canvas(self, monitors):
         canvas = getattr(self, 'display_canvas', None)
@@ -147,7 +243,7 @@ class DisplaysPage:
         if not profiles:
             ctk.CTkLabel(
                 container,
-                text=tr('Сохранённых профилей экранов пока нет. Настройте экраны в Windows и нажмите «Сохранить текущую схему».'),
+                text=tr('Сохранённых профилей мониторов пока нет. Настройте мониторы в Windows и нажмите «Сохранить текущую схему».'),
                 text_color=MUTED,
                 anchor='w',
                 wraplength=820,
@@ -175,12 +271,12 @@ class DisplaysPage:
     def _save_display_profile(self):
         name = self.display_profile_name.get().strip()
         if not name:
-            messagebox.showwarning(APP_NAME, tr('Введите название профиля экранов.'), parent=self)
+            messagebox.showwarning(APP_NAME, tr('Введите название профиля мониторов.'), parent=self)
             return
         try:
             saved = display_profile_manager.save_profile(name, self._current_monitors or None)
             self.display_profile_name.delete(0, 'end')
-            self.status_label.configure(text=tr('Профиль экранов «{name}» сохранён.', name=saved['name']), text_color=ACCENT)
+            self.status_label.configure(text=tr('Профиль мониторов «{name}» сохранён.', name=saved['name']), text_color=ACCENT)
             self._render_display_profiles()
             self._refresh_tray(rebuild=True)
         except Exception as exc:
@@ -190,7 +286,7 @@ class DisplaysPage:
         try:
             monitors = capture_current_layout(self._adapter_name_map())
             display_profile_manager.save_profile(name, monitors, profile_id=profile_id)
-            self.status_label.configure(text=tr('Профиль экранов «{name}» обновлён.', name=name), text_color=ACCENT)
+            self.status_label.configure(text=tr('Профиль мониторов «{name}» обновлён.', name=name), text_color=ACCENT)
             self._refresh_displays_page()
             self._refresh_tray(rebuild=True)
         except Exception as exc:

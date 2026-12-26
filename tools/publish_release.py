@@ -66,20 +66,17 @@ def main():
         'name': f'Local Agent AI Station {VERSION}',
         'body': (
             '### English\n'
-            '- **Latest Inference Engines (Bundled in Full `Setup-x64.exe`)**:\n'
-            '  - **seppia**: upgraded from `v0.8.1` to **`sfumato-ai/seppia v0.8.3` (`cu134`)** — includes upstream fixes for Qwen4, DFlash2, SealKV checkpoints, elastic VMM `kv-grow`, MoE cache, and `pruned_unembed` head stability (addressing `invalid_logits` errors on long contexts).\n'
-            '  - **llama.cpp**: upgraded from `b13545` to **`b13644` (`CUDA 13.5`)** + matching `cudart` DLLs.\n'
-            '  - **llama-swap**: upgraded from `v285` to **`v286`**.\n\n'
+            '- **Renamed «Displays» → «Monitors»** in the sidebar, page headings, and tray menu.\n'
+            '- **Primary Monitor Selection**: Pick any active monitor on the **Monitors** page and click **Make primary** (shifts Windows CCD coordinates to `(0, 0)` while keeping relative positions and rotations).\n'
+            '- **Disable Secondary Monitors / Enable All Monitors**: Available both on the **Monitors** page and in the tray **Monitors** submenu. Turns off desktop extension so only the primary monitor remains active (blanking secondary screens) while auto-saving the previous multi-monitor layout for 1-click restore.\n\n'
             '### Русский\n'
-            '- **Актуальные движки (входят в полный `Setup-x64.exe`)**:\n'
-            '  - **seppia**: обновлена с `v0.8.1` до **`sfumato-ai/seppia v0.8.3` (`cu134`)** — содержит исправления Qwen4, DFlash2, чекпойнтов SealKV, эластичного VMM `kv-grow`, MoE-кэша и ядра `pruned_unembed` (в том числе для устранения `invalid_logits` на длинном контексте).\n'
-            '  - **llama.cpp**: обновлена с `b13545` до **`b13644` (`CUDA 13.5`)** + свежие `cudart` DLL.\n'
-            '  - **llama-swap**: обновлена с `v285` до **`v286`**.\n\n'
+            '- **Раздел и подменю трея переименованы: «Экраны» → «Мониторы»**.\n'
+            '- **Выбор основного монитора**: на вкладке **«Мониторы»** можно выбрать любой активный монитор и нажать **«Сделать основным»** (сдвиг координат Windows CCD в `(0, 0)` с сохранением раскладки и поворотов).\n'
+            '- **«Отключить вторичные мониторы» и «Включить все мониторы»**: доступны и на вкладке **«Мониторы»**, и в подменю трея. Отключают расширение рабочего стола и полностью гасят вторичные экраны, автоматически сохраняя прошлую схему для возврата в 1 клик.\n\n'
             '### Українська\n'
-            '- **Актуальні рушії (входять до повного `Setup-x64.exe`)**:\n'
-            '  - **seppia**: оновлено з `v0.8.1` до **`sfumato-ai/seppia v0.8.3` (`cu134`)** — виправлення Qwen4, DFlash2, SealKV, VMM `kv-grow`, MoE-кешу та `pruned_unembed`.\n'
-            '  - **llama.cpp**: оновлено з `b13545` до **`b13644` (`CUDA 13.5`)** + свіжі `cudart` DLL.\n'
-            '  - **llama-swap**: оновлено з `v285` до **`v286`**.'
+            '- **Розділ і підменю трею перейменовано: «Екрани» → «Монітори»**.\n'
+            '- **Вибір основного монітора**: на вкладці **«Монітори»** можна призначити будь-який активний монітор основним через Windows CCD.\n'
+            '- **«Вимкнути вторинні монітори» та «Увімкнути всі монітори»**: доступні у вікні й у треї, автоматично зберігаючи попередню схему для повернення в 1 клік.'
         ),
         'draft': False,
         'prerelease': False,

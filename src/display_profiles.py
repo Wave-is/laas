@@ -8,6 +8,7 @@ import logging
 import os
 import re
 from threading import RLock
+import time
 from typing import Dict, List, Optional, Tuple
 
 from .i18n import tr
@@ -17,12 +18,15 @@ from .storage import atomic_write, read_document
 log = logging.getLogger(__name__)
 
 PROFILES_FILE = data_dir() / 'config' / 'display_profiles.yaml'
+LAST_MULTI_FILE = data_dir() / 'config' / 'display_last_multi.yaml'
 
 QDC_ONLY_ACTIVE_PATHS = 2
 DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1
 DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2
 DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE = 1
+DISPLAYCONFIG_PATH_ACTIVE = 0x00000001
 
+SDC_TOPOLOGY_EXTEND = 0x00000004
 SDC_VALIDATE = 0x00000040
 SDC_APPLY = 0x00000080
 SDC_USE_SUPPLIED_DISPLAY_CONFIG = 0x00000020
@@ -165,7 +169,7 @@ def _slugify(name: str, existing: set[str]) -> str:
 
 def _query_raw_ccd():
     if os.name != 'nt':
-        raise RuntimeError(tr('Профили экранов доступны только в Windows.'))
+        raise RuntimeError(tr('Профили мониторов доступны только в Windows.'))
     u32 = C.windll.user32
     np, nm = W.UINT(), W.UINT()
     rc = u32.GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, C.byref(np), C.byref(nm))
@@ -291,11 +295,33 @@ def match_saved_to_live(saved_monitors: List[dict], live_monitors: List[dict]) -
     return matched
 
 
+def monitor_identity_key(monitor: dict) -> str:
+    """Stable identifier for one active monitor (distinguishes identical models)."""
+    for field in ('device_path_id', 'gdi_name', 'edid_key', 'friendly_name'):
+        val = (monitor.get(field) or '').strip()
+        if val and val.lower() != '0000:0000':
+            return val
+    return ''
+
+
+def _find_monitor_index(live: List[dict], key: Optional[str]) -> Optional[int]:
+    target = (key or '').strip().lower()
+    if not target:
+        return None
+    for field in ('device_path_id', 'gdi_name', 'edid_key', 'friendly_name'):
+        for idx, m in enumerate(live):
+            val = (m.get(field) or '').strip().lower()
+            if val and val == target:
+                return idx
+    return None
+
+
 class DisplayProfileManager:
     """Persist and apply named Windows monitor layout/orientation profiles."""
 
-    def __init__(self, path=None):
+    def __init__(self, path=None, last_multi_path=None):
         self.path = path or PROFILES_FILE
+        self.last_multi_path = last_multi_path or (self.path.parent / 'display_last_multi.yaml' if path else LAST_MULTI_FILE)
         self._lock = RLock()
 
     def _load_all(self) -> List[dict]:
@@ -316,7 +342,7 @@ class DisplayProfileManager:
     def save_profile(self, name: str, layout: Optional[List[dict]] = None, profile_id: Optional[str] = None) -> dict:
         clean_name = (name or '').strip()
         if not clean_name:
-            raise ValueError(tr('Укажите название профиля экранов.'))
+            raise ValueError(tr('Укажите название профиля мониторов.'))
         monitors = layout if layout is not None else capture_current_layout()
         if not monitors:
             raise ValueError(tr('Не найдено ни одного активного монитора для сохранения.'))
@@ -350,65 +376,206 @@ class DisplayProfileManager:
             self._save_all(kept)
             return True
 
+    def _apply_monitor_list(self, saved_monitors: List[dict], label: str) -> dict:
+        u32, np, paths, nm, modes = _query_raw_ccd()
+        live = [_read_path_entry(u32, paths[i], modes, nm.value) for i in range(np.value)]
+        # If some monitors were disabled earlier, extend desktop first so Windows re-attaches them.
+        if len(live) < len(saved_monitors):
+            ext_rc = u32.SetDisplayConfig(0, None, 0, None, SDC_APPLY | SDC_TOPOLOGY_EXTEND)
+            if ext_rc == 0:
+                time.sleep(0.5)
+                u32, np, paths, nm, modes = _query_raw_ccd()
+                live = [_read_path_entry(u32, paths[i], modes, nm.value) for i in range(np.value)]
+        pairs = match_saved_to_live(saved_monitors, live)
+        if not pairs:
+            return {'Success': False, 'Message': tr('Подключённые мониторы не совпадают ни с одним экраном в профиле «{name}».', name=label)}
+
+        # Map live index back from object identity
+        live_idx_map = {id(entry): idx for idx, entry in enumerate(live)}
+        for saved, lm in pairs:
+            idx = live_idx_map[id(lm)]
+            path = paths[idx]
+            rot_code = DEG_TO_ROTATION.get(int(saved.get('rotation') or 0), 1)
+            path.targetInfo.rotation = rot_code
+
+            src_idx = path.sourceInfo.modeInfoIdx
+            if src_idx < nm.value and modes[src_idx].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE:
+                sm = SourceMode()
+                C.memmove(C.byref(sm), modes[src_idx].payload, C.sizeof(sm))
+                sm.posX = int(saved.get('pos_x', sm.posX))
+                sm.posY = int(saved.get('pos_y', sm.posY))
+                sw = int(saved.get('native_width') or saved.get('logical_width') or 0)
+                sh = int(saved.get('native_height') or saved.get('logical_height') or 0)
+                if sw > 0 and sh > 0:
+                    sm.width = sw
+                    sm.height = sh
+                C.memmove(modes[src_idx].payload, C.byref(sm), C.sizeof(sm))
+
+        val_rc = u32.SetDisplayConfig(
+            np.value, paths, nm.value, modes,
+            SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES,
+        )
+        if val_rc != 0:
+            return {'Success': False, 'Message': tr('Windows отклонила схему мониторов (код {code}).', code=val_rc)}
+
+        apply_rc = u32.SetDisplayConfig(
+            np.value, paths, nm.value, modes,
+            SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE,
+        )
+        if apply_rc != 0:
+            return {'Success': False, 'Message': tr('Не удалось применить схему мониторов (код {code}).', code=apply_rc)}
+        return {
+            'Success': True,
+            'Matched': len(pairs),
+            'Total': len(saved_monitors),
+            'Message': tr('Схема «{name}» применена ({matched}/{total} мониторов).',
+                          name=label, matched=len(pairs), total=len(saved_monitors)),
+        }
+
     def apply_profile(self, profile_id: str) -> dict:
         profile = self.get_profile(profile_id)
         if not profile:
-            return {'Success': False, 'Message': tr('Профиль экранов «{id}» не найден.', id=profile_id)}
+            return {'Success': False, 'Message': tr('Профиль мониторов «{id}» не найден.', id=profile_id)}
         if os.name != 'nt':
-            return {'Success': False, 'Message': tr('Применение схем экранов доступно только в Windows.')}
+            return {'Success': False, 'Message': tr('Применение схем мониторов доступно только в Windows.')}
         saved_monitors = profile.get('monitors') or []
         if not saved_monitors:
-            return {'Success': False, 'Message': tr('Профиль экранов пуст.')}
+            return {'Success': False, 'Message': tr('Профиль мониторов пуст.')}
+        try:
+            return self._apply_monitor_list(saved_monitors, profile['name'])
+        except Exception as exc:
+            log.exception('Failed to apply display profile %s', profile_id)
+            return {'Success': False, 'Message': str(exc)}
+
+    def set_primary_monitor(self, monitor_key: str) -> dict:
+        """Make the specified active monitor the Windows primary display (shifts coords to 0, 0)."""
+        if os.name != 'nt':
+            return {'Success': False, 'Message': tr('Управление мониторами доступно только в Windows.')}
         try:
             u32, np, paths, nm, modes = _query_raw_ccd()
             live = [_read_path_entry(u32, paths[i], modes, nm.value) for i in range(np.value)]
-            pairs = match_saved_to_live(saved_monitors, live)
-            if not pairs:
-                return {'Success': False, 'Message': tr('Подключённые мониторы не совпадают ни с одним экраном в профиле «{name}».', name=profile['name'])}
-
-            # Map live index back from object identity
-            live_idx_map = {id(entry): idx for idx, entry in enumerate(live)}
-            for saved, lm in pairs:
-                idx = live_idx_map[id(lm)]
-                path = paths[idx]
-                rot_code = DEG_TO_ROTATION.get(int(saved.get('rotation') or 0), 1)
-                path.targetInfo.rotation = rot_code
-
-                src_idx = path.sourceInfo.modeInfoIdx
-                if src_idx < nm.value and modes[src_idx].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE:
+            target_idx = _find_monitor_index(live, monitor_key)
+            if target_idx is None:
+                return {'Success': False, 'Message': tr('Указанный монитор не найден среди активных.')}
+            target = live[target_idx]
+            target_name = format_monitor_short(target)
+            dx, dy = int(target['pos_x']), int(target['pos_y'])
+            if dx == 0 and dy == 0:
+                return {'Success': True, 'Changed': False, 'Message': tr('Монитор «{name}» уже является основным.', name=target_name)}
+            seen_modes = set()
+            for i in range(np.value):
+                src_idx = paths[i].sourceInfo.modeInfoIdx
+                if src_idx in seen_modes or src_idx >= nm.value:
+                    continue
+                if modes[src_idx].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE:
+                    seen_modes.add(src_idx)
                     sm = SourceMode()
                     C.memmove(C.byref(sm), modes[src_idx].payload, C.sizeof(sm))
-                    sm.posX = int(saved.get('pos_x', sm.posX))
-                    sm.posY = int(saved.get('pos_y', sm.posY))
-                    sw = int(saved.get('native_width') or saved.get('logical_width') or 0)
-                    sh = int(saved.get('native_height') or saved.get('logical_height') or 0)
-                    if sw > 0 and sh > 0:
-                        sm.width = sw
-                        sm.height = sh
+                    sm.posX = int(sm.posX) - dx
+                    sm.posY = int(sm.posY) - dy
                     C.memmove(modes[src_idx].payload, C.byref(sm), C.sizeof(sm))
-
             val_rc = u32.SetDisplayConfig(
                 np.value, paths, nm.value, modes,
                 SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES,
             )
             if val_rc != 0:
-                return {'Success': False, 'Message': tr('Windows отклонила схему экранов (код {code}).', code=val_rc)}
-
+                return {'Success': False, 'Message': tr('Windows не позволила сменить основной монитор (код {code}).', code=val_rc)}
             apply_rc = u32.SetDisplayConfig(
                 np.value, paths, nm.value, modes,
                 SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE,
             )
             if apply_rc != 0:
-                return {'Success': False, 'Message': tr('Не удалось применить схему экранов (код {code}).', code=apply_rc)}
+                return {'Success': False, 'Message': tr('Не удалось назначить основной монитор (код {code}).', code=apply_rc)}
+            return {'Success': True, 'Changed': True, 'Primary': target_name, 'Message': tr('Основной монитор: «{name}».', name=target_name)}
+        except Exception as exc:
+            log.exception('Failed to set primary monitor %s', monitor_key)
+            return {'Success': False, 'Message': str(exc)}
+
+    def disable_secondary_monitors(self, primary_key: Optional[str] = None) -> dict:
+        """Disable desktop extension on all secondary monitors, keeping only the primary active."""
+        if os.name != 'nt':
+            return {'Success': False, 'Message': tr('Управление мониторами доступно только в Windows.')}
+        try:
+            u32, np, paths, nm, modes = _query_raw_ccd()
+            live = [_read_path_entry(u32, paths[i], modes, nm.value) for i in range(np.value)]
+            if len(live) <= 1:
+                return {'Success': True, 'Changed': False, 'Message': tr('Вторичные мониторы уже отключены (активен только один монитор).')}
+            target_idx = _find_monitor_index(live, primary_key) if primary_key else None
+            if target_idx is None:
+                target_idx = next((i for i, m in enumerate(live) if m.get('primary')), 0)
+            target = live[target_idx]
+            target_name = format_monitor_short(target)
+
+            # Auto-save current multi-monitor layout so user can restore it in 1 click.
+            try:
+                atomic_write(self.last_multi_path, {
+                    'saved_at': datetime.now(timezone.utc).isoformat(),
+                    'monitors': live,
+                })
+            except Exception:
+                log.debug('Failed to persist pre-disable monitor snapshot', exc_info=True)
+
+            only_paths = (DisplayConfigPathInfo * 1)()
+            C.memmove(C.byref(only_paths[0]), C.byref(paths[target_idx]), C.sizeof(DisplayConfigPathInfo))
+            only_paths[0].flags |= DISPLAYCONFIG_PATH_ACTIVE
+
+            src_idx = only_paths[0].sourceInfo.modeInfoIdx
+            if src_idx < nm.value and modes[src_idx].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE:
+                sm = SourceMode()
+                C.memmove(C.byref(sm), modes[src_idx].payload, C.sizeof(sm))
+                sm.posX = 0
+                sm.posY = 0
+                C.memmove(modes[src_idx].payload, C.byref(sm), C.sizeof(sm))
+
+            val_rc = u32.SetDisplayConfig(
+                1, only_paths, nm.value, modes,
+                SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES,
+            )
+            if val_rc != 0:
+                return {'Success': False, 'Message': tr('Windows отклонила отключение вторичных мониторов (код {code}).', code=val_rc)}
+            apply_rc = u32.SetDisplayConfig(
+                1, only_paths, nm.value, modes,
+                SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE,
+            )
+            if apply_rc != 0:
+                return {'Success': False, 'Message': tr('Не удалось отключить вторичные мониторы (код {code}).', code=apply_rc)}
+            disabled_count = len(live) - 1
             return {
                 'Success': True,
-                'Matched': len(pairs),
-                'Total': len(saved_monitors),
-                'Message': tr('Схема «{name}» применена ({matched}/{total} мониторов).',
-                              name=profile['name'], matched=len(pairs), total=len(saved_monitors)),
+                'Changed': True,
+                'DisabledCount': disabled_count,
+                'Primary': target_name,
+                'Message': tr('Оставлен только основной монитор «{name}»; вторичные ({count}) отключены.',
+                              name=target_name, count=disabled_count),
             }
         except Exception as exc:
-            log.exception('Failed to apply display profile %s', profile_id)
+            log.exception('Failed to disable secondary monitors')
+            return {'Success': False, 'Message': str(exc)}
+
+    def restore_all_monitors(self) -> dict:
+        """Re-enable all connected monitors (Extend) and restore the last multi-monitor layout if saved."""
+        if os.name != 'nt':
+            return {'Success': False, 'Message': tr('Управление мониторами доступно только в Windows.')}
+        try:
+            u32 = C.windll.user32
+            ext_rc = u32.SetDisplayConfig(0, None, 0, None, SDC_APPLY | SDC_TOPOLOGY_EXTEND)
+            if ext_rc != 0:
+                return {'Success': False, 'Message': tr('Не удалось включить все мониторы (код {code}).', code=ext_rc)}
+            snapshot = read_document(self.last_multi_path, {})
+            saved_monitors = snapshot.get('monitors') if isinstance(snapshot, dict) else None
+            if saved_monitors:
+                time.sleep(0.5)
+                restored = self._apply_monitor_list(saved_monitors, tr('предыдущая схема'))
+                if restored.get('Success'):
+                    return {
+                        'Success': True,
+                        'Restored': restored.get('Matched', len(saved_monitors)),
+                        'Message': tr('Все мониторы включены, предыдущая схема восстановлена ({matched}/{total}).',
+                                      matched=restored.get('Matched', len(saved_monitors)), total=len(saved_monitors)),
+                    }
+            return {'Success': True, 'Message': tr('Все подключённые мониторы включены (расширение рабочего стола).')}
+        except Exception as exc:
+            log.exception('Failed to restore all monitors')
             return {'Success': False, 'Message': str(exc)}
 
 

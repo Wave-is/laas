@@ -1,5 +1,16 @@
 # Work log
 
+## 2026-12-26 — Переименование в «Мониторы», выбор основного и отключение вторичных мониторов (`v0.2.0-beta.46`)
+
+1. **Изменения**:
+   - `src/display_profiles.py`: добавлены `monitor_identity_key()`, `_apply_monitor_list()` (при нехватке активных путей сначала включает `SDC_TOPOLOGY_EXTEND`), `set_primary_monitor()` (сдвигает координаты всех мониторов так, чтобы выбранный оказался в `0, 0`), `disable_secondary_monitors()` (сохраняет снимок в `display_last_multi.yaml` и оставляет активным только основной монитор через `SetDisplayConfig`), и `restore_all_monitors()` (расширяет рабочий стол и восстанавливает сохранённую схему).
+   - `src/ui/pages/displays.py`, `src/ui/control_center.py`, `src/ui/tray_controls.py`: раздел и подменю трея переименованы из «Экраны» в **«Мониторы»**; добавлены выбор основного монитора («Сделать основным»), команды **«Отключить вторичные мониторы»** и **«Включить все мониторы»** в UI и в трее.
+   - `locales/{en,uk}/tray_gpu.json`: добавлены переводы новых и переименованных строк.
+   - `tests/test_display_profiles.py`: обновлена проверка подменю трея, добавлены тесты `set_primary_monitor`, `disable_secondary_monitors` и `restore_all_monitors`.
+
+2. **Проверки**:
+   - `tests/test_display_profiles.py`, `tests/test_i18n.py`: `12 passed in 4.40s`.
+
 ## 2026-12-23 — Обновление движков `seppia v0.8.3`, `llama.cpp b13644`, `llama-swap v286` (`v0.2.0-beta.45`)
 
 1. **Причина**:
