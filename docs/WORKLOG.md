@@ -13,6 +13,14 @@
    - `main.pyw`: добавлены CLI-флаги `--on-reboot`, `--reboot`, `--force-live` для `--gpu-mode` и `--gpu-profile`.
    - `locales/en/gpu_boot.json`, `locales/uk/gpu_boot.json`, `tests/test_gpu_boot_switch.py`.
 
+3. **Проверки, сборка, установка и публикация**:
+   - `375 passed in 104.71s` (`pytest`), `10` проверок C# helper, `--doctor` exit `0` (`version: 0.2.0-beta.50`, `3` GPU).
+   - `Setup-x64.exe`: `1 382 519 575` байт (`SHA256: 5b39cb69745fc654825fd7993ececc442cf92e1010beb5140a1be006867562b0`).
+   - `Update-x64.exe`: `23 895 547` байт (`SHA256: b5e1efa3e6db0747725bbdab2325cb8421cb9f0613776ab1af9927b4e71290b7`).
+   - `exe_sha256: 5cea86c049b0a5f6d11a82470efdc1a1a407ba5fd9ec6db51c7ab31d8caec39e`.
+   - Локальная установка обновлена через `Update-x64.exe` (`UPDATER_EXIT=0`), запущен PID `33072` (`ProductVersion: 0.2.0-beta.50`).
+   - Опубликован GitHub Release `v0.2.0-beta.50` (ID `499829643`, Latest, `prerelease: False`, все 6 ассетов).
+
 ## 2026-12-26 — Единый OTA-менеджер движков (`v0.2.0-beta.49`)
 
 1. **Что сделано**:
