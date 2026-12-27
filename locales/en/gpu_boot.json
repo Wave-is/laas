@@ -1,0 +1,15 @@
+{
+  "LAAS: перезагрузка для безопасного переключения режима GPU": "LAAS: rebooting to safely switch GPU driver mode",
+  "Для переключения при перезагрузке нужна работающая служба LocalAgentGpuModeHelper (установите в «Настройках»).": "Switching on reboot requires the LocalAgentGpuModeHelper service to be running (install it in Settings).",
+  "Живое переключение GPU заблокировано: карты заняты процессами ({procs}). Закройте их или выберите «Применить при перезагрузке».": "Live GPU switch blocked: GPUs are busy with processes ({procs}). Close them or choose “On reboot”.",
+  "Отложить безопасное переключение до следующей перезагрузки Windows?": "Schedule this safe switch for the next Windows reboot?",
+  "Перезагрузить сейчас": "Reboot now",
+  "План переключения GPU пуст.": "GPU switch plan is empty.",
+  "План сохранён на следующую перезагрузку, но не удалось запустить ребут: {error}": "Plan saved for the next reboot, but failed to start reboot: {error}",
+  "План сохранён. Windows перезагрузится через 5 секунд и применит режим GPU до входа в систему.": "Plan saved. Windows will reboot in 5 seconds and apply the GPU mode before login.",
+  "План сохранён. Переключение GPU выполнится автоматически при следующей перезагрузке Windows до запуска приложений.": "Plan saved. The GPU switch will run automatically on the next Windows reboot before apps start.",
+  "Планирование переключения GPU": "Scheduling GPU switch",
+  "При перезагрузке": "On reboot",
+  "Сейчас (без ребута)": "Now (no reboot)",
+  "Служба LocalAgentGpuModeHelper не запущена.": "LocalAgentGpuModeHelper service is not running."
+}

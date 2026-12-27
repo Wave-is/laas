@@ -20,6 +20,9 @@ public sealed class LocalAgentGpuModeHelper : ServiceBase {
     const string NameValue = "LocalAgentGpuModeHelper";
     readonly string userSid;
     readonly string smi = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "nvidia-smi.exe");
+    readonly string stateDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "LocalAgentAIStation", "gpu-helper");
+    string PendingPlanPath { get { return Path.Combine(stateDir, "pending-gpu-plan.json"); } }
+    string LastBootResultPath { get { return Path.Combine(stateDir, "last-boot-result.json"); } }
     volatile bool stopping;
     volatile bool cancelled;
     int switching;
@@ -59,6 +62,7 @@ public sealed class LocalAgentGpuModeHelper : ServiceBase {
     }
     protected override void OnStart(string[] args) {
         stopping = false;
+        Task.Run((Action)ApplyPendingOnBoot);
         Task.Run((Action)Listen);
     }
     protected override void OnStop() {
@@ -105,7 +109,7 @@ public sealed class LocalAgentGpuModeHelper : ServiceBase {
             if (request == null || !request.ContainsKey("Action") || !(request["Action"] is string))
                 throw new InvalidDataException("Expected typed request");
             var action = (string)request["Action"];
-            if (request.Keys.Any(k => k != "Action" && !(action == "ApplyDriverModePlan" && k == "Plan")))
+            if (request.Keys.Any(k => k != "Action" && !((action == "ApplyDriverModePlan" || action == "ScheduleDriverModePlan") && k == "Plan")))
                 throw new InvalidDataException("Unknown request field");
             switch (action) {
                 case "GetHardwareStatus":
@@ -116,6 +120,12 @@ public sealed class LocalAgentGpuModeHelper : ServiceBase {
                     break;
                 case "ApplyDriverModePlan":
                     response = Apply(request); break;
+                case "ScheduleDriverModePlan":
+                    response = SchedulePending(request); break;
+                case "GetPendingPlan":
+                    response = GetPending(); break;
+                case "ClearPendingPlan":
+                    response = ClearPending(); break;
                 case "CancelSwitch":
                     cancelled = true;
                     response = new { Success = true, Message = "Cancellation requested; in-flight driver operation must finish." }; break;
@@ -157,7 +167,18 @@ public sealed class LocalAgentGpuModeHelper : ServiceBase {
         if (result.Count == 0) throw new InvalidOperationException("No NVIDIA devices discovered");
         return result;
     }
-    object Apply(Dictionary<string, object> request) {
+    void EnsureStateDir() {
+        var dir = new DirectoryInfo(stateDir);
+        if (!dir.Exists) dir.Create();
+        if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("State directory must not be a reparse point");
+        var sec = new DirectorySecurity();
+        sec.SetAccessRuleProtection(true, false);
+        sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        dir.SetAccessControl(sec);
+    }
+    Dictionary<string, string> ValidatePlan(Dictionary<string, object> request) {
         if (!request.ContainsKey("Plan") || !(request["Plan"] is object[]))
             throw new InvalidDataException("Expected a typed Plan array");
         var entries = (object[])request["Plan"];
@@ -174,6 +195,96 @@ public sealed class LocalAgentGpuModeHelper : ServiceBase {
                 throw new InvalidDataException("Invalid UUID, duplicate GPU or mode");
             plan.Add(id, mode);
         }
+        return plan;
+    }
+    void WriteJsonAtomic(string path, object payload) {
+        var json = new JavaScriptSerializer { MaxJsonLength = 65536, RecursionLimit = 8 };
+        var tmp = path + ".tmp";
+        if (File.Exists(tmp)) File.Delete(tmp);
+        using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
+        using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+            writer.Write(json.Serialize(payload));
+        if (File.Exists(path)) File.Delete(path);
+        File.Move(tmp, path);
+    }
+    object ReadJsonSafe(string path) {
+        try {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length > 65536 || (info.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+            var json = new JavaScriptSerializer { MaxJsonLength = 65536, RecursionLimit = 8 };
+            return json.DeserializeObject(File.ReadAllText(path, Encoding.UTF8));
+        } catch { return null; }
+    }
+    object SchedulePending(Dictionary<string, object> request) {
+        var plan = ValidatePlan(request);
+        if (plan.Count == 0) throw new InvalidDataException("Plan is empty");
+        EnsureStateDir();
+        var serializedPlan = plan.Select(kv => new { gpu_stable_id = kv.Key, target_mode = kv.Value }).ToArray();
+        var record = new {
+            Plan = serializedPlan,
+            ScheduledAtUtc = DateTime.UtcNow.ToString("o")
+        };
+        WriteJsonAtomic(PendingPlanPath, record);
+        return new { Success = true, Scheduled = true, PendingPlan = record, Message = "GPU mode switch scheduled for next reboot." };
+    }
+    object GetPending() {
+        return new {
+            Success = true,
+            PendingPlan = ReadJsonSafe(PendingPlanPath),
+            LastBootResult = ReadJsonSafe(LastBootResultPath)
+        };
+    }
+    object ClearPending() {
+        try {
+            if (File.Exists(PendingPlanPath)) File.Delete(PendingPlanPath);
+            return new { Success = true, Cleared = true, Message = "Pending GPU mode switch cancelled." };
+        } catch (Exception ex) {
+            return new { Success = false, Message = ex.GetBaseException().Message };
+        }
+    }
+    void ApplyPendingOnBoot() {
+        try {
+            var raw = ReadJsonSafe(PendingPlanPath) as Dictionary<string, object>;
+            if (raw == null) return;
+            // Immediately consume the pending plan so a driver hang/crash can never create a boot loop.
+            try { File.Delete(PendingPlanPath); } catch { }
+            EnsureStateDir();
+            WriteJsonAtomic(LastBootResultPath, new {
+                State = "RUNNING",
+                StartedAtUtc = DateTime.UtcNow.ToString("o")
+            });
+            // Wait up to 30s for NVIDIA driver / nvidia-smi to become ready right after boot.
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            bool ready = false;
+            while (DateTime.UtcNow < deadline && !stopping) {
+                try {
+                    if (Snapshot().Count > 0) { ready = true; break; }
+                } catch { }
+                Thread.Sleep(1000);
+            }
+            object result;
+            if (!ready) {
+                result = new { Success = false, State = "ERROR", Message = "nvidia-smi not ready at boot", FinishedAtUtc = DateTime.UtcNow.ToString("o") };
+            } else {
+                var planObj = new Dictionary<string, object>();
+                if (raw.ContainsKey("Plan")) planObj["Plan"] = raw["Plan"];
+                var applied = Apply(planObj);
+                result = new { State = "DONE", Result = applied, FinishedAtUtc = DateTime.UtcNow.ToString("o") };
+            }
+            WriteJsonAtomic(LastBootResultPath, result);
+        } catch (Exception ex) {
+            try {
+                EnsureStateDir();
+                WriteJsonAtomic(LastBootResultPath, new {
+                    Success = false, State = "ERROR",
+                    Message = ex.GetBaseException().Message,
+                    FinishedAtUtc = DateTime.UtcNow.ToString("o")
+                });
+            } catch { }
+        }
+    }
+    object Apply(Dictionary<string, object> request) {
+        var plan = ValidatePlan(request);
         if (Interlocked.CompareExchange(ref switching, 1, 0) != 0)
             throw new InvalidOperationException("A GPU switch is already running");
         try {

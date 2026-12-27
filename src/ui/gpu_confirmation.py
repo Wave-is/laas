@@ -87,18 +87,26 @@ class GpuConfirmDialog(ctk.CTkToplevel):
                 row=4, column=0, sticky='ew', padx=24, pady=(0, 12))
         row = ctk.CTkFrame(self, fg_color='transparent')
         row.grid(row=5, column=0, sticky='ew', padx=24, pady=(0, 24))
-        ctk.CTkButton(row, text=tr('Отмена'), fg_color='#28394a', height=38,
+        ctk.CTkButton(row, text=tr('Отмена'), fg_color='#28394a', height=38, width=100,
             command=self.destroy).pack(side='left')
-        ctk.CTkButton(row, text=tr('Переключить'), fg_color='#56d6b1', text_color='#10161e',
-            height=38, command=self._confirm).pack(side='right')
+        ctk.CTkButton(row, text=tr('Перезагрузить сейчас'), fg_color='#f59e0b', text_color='#10161e',
+            hover_color='#fbbf24', height=38, width=175,
+            command=lambda: self._confirm('reboot_now')).pack(side='right', padx=(8, 0))
+        ctk.CTkButton(row, text=tr('При перезагрузке'), fg_color='#56d6b1', text_color='#10161e',
+            hover_color='#71e2c2', height=38, width=155,
+            command=lambda: self._confirm('on_reboot')).pack(side='right', padx=(8, 0))
+        ctk.CTkButton(row, text=tr('Сейчас (без ребута)'), fg_color='#28394a', height=38, width=155,
+            command=lambda: self._confirm('live')).pack(side='right')
         self.grab_set()
         self.focus_set()
 
     def _set_icon(self):
         apply_window_icon(self)
 
-    def _confirm(self):
+    def _confirm(self, mode='live'):
         try:
+            self.on_confirm(self.dont_show.get(), mode)
+        except TypeError:
             self.on_confirm(self.dont_show.get())
         except Exception as exc:
             messagebox.showerror(APP_NAME, str(exc), parent=self)
@@ -124,23 +132,48 @@ class GpuControls:
             self._gpu_completed(preview)
             return
         if not preview['Plan'] or config.get('suppress_gpu_switch_warning'):
-            self._apply_gpu_plan(preview)
+            self._apply_gpu_plan(preview, mode='live')
             return
         self.deiconify()
         self.lift()
         self.gpu_dialog = GpuConfirmDialog(self, preview,
-            lambda suppress: self._apply_gpu_plan(preview, suppress))
+            lambda suppress, mode='live': self._apply_gpu_plan(preview, suppress, mode))
 
-    def _apply_gpu_plan(self, preview, suppress=False):
+    def _apply_gpu_plan(self, preview, suppress=False, mode='live'):
         if self.busy:
             raise RuntimeError(tr('Дождитесь завершения: {action}.', action=self.busy_label))
         if suppress:
             config.set('suppress_gpu_switch_warning', True)
+        if mode in ('on_reboot', 'reboot_now'):
+            do_reboot = (mode == 'reboot_now')
+            self.worker(
+                lambda: gpu_mode_manager.apply_gpu_profile_only(
+                    preview['Profile'], expected_plan=preview['Plan'],
+                    on_reboot=True, reboot=do_reboot,
+                ),
+                self._gpu_completed,
+                label=tr('Планирование переключения GPU'),
+            )
+            return
         self.worker(lambda: gpu_mode_manager.apply_gpu_profile_only(
             preview['Profile'], expected_plan=preview['Plan']), self._gpu_completed, label=tr('Переключение режимов GPU'))
 
     def _gpu_completed(self, result):
         from .control_center import result_message
+        if result.get('CanScheduleReboot') and result.get('Plan') and self.state() != 'withdrawn':
+            busy_msg = result_message(result)
+            if messagebox.askyesno(
+                APP_NAME,
+                busy_msg + '\n\n' + tr('Отложить безопасное переключение до следующей перезагрузки Windows?'),
+                parent=self,
+            ):
+                plan = result['Plan']
+                self.worker(
+                    lambda: gpu_mode_manager.schedule_gpu_plan(plan, reboot=False),
+                    self._gpu_completed,
+                    label=tr('Планирование переключения GPU'),
+                )
+                return
         message = result_message(result)
         warnings = result.get('Warnings', [])
         if warnings:

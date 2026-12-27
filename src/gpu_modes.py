@@ -1,6 +1,8 @@
 """Independent hardware and model operations with verified state transitions."""
 from datetime import datetime, timezone
 import logging
+import re
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -8,7 +10,7 @@ from .config import config
 from .profile_storage import profile_storage
 from .profiles_schema import GpuHardwareProfile, StationPreset
 from .hardware_topology import topology_engine
-from .hardware import hardware
+from .hardware import hardware, hidden_options
 from .compatibility import compatibility_evaluator
 from .services.gpu_mode_client import gpu_service_client
 from .process_manager import pm
@@ -17,6 +19,80 @@ from .engines.llama_swap import LlamaSwapEngine
 from .model_backend import compile_swap, launch_signature
 from . import model_server
 from .i18n import tr
+
+
+def parse_nvidia_smi_processes(compute_csv='', table_text='', uuid_by_index=None, target_uuids=None):
+    """Parse active compute and graphics (C/G/C+G) processes from nvidia-smi outputs."""
+    wanted = {u.lower() for u in target_uuids} if target_uuids else None
+    found = {}
+    for raw in (compute_csv or '').splitlines():
+        parts = [p.strip() for p in raw.split(',')]
+        if len(parts) < 3 or not parts[0].startswith('GPU-'):
+            continue
+        uuid = parts[0]
+        if wanted and uuid.lower() not in wanted:
+            continue
+        pid = int(parts[1]) if parts[1].isdigit() else None
+        name = parts[2]
+        mem = parts[3] if len(parts) > 3 else ''
+        key = (uuid.lower(), pid, name)
+        found[key] = {'gpu_uuid': uuid, 'pid': pid, 'name': name, 'type': 'C', 'memory': mem}
+
+    # Parse `nvidia-smi` table rows: |    0   N/A  N/A     12345    C+G   ...process.exe      123MiB |
+    row_re = re.compile(r'^\|\s*(\d+)\s+\S+\s+\S+\s+(\d+)\s+(C\+G|C|G)\s+(.+?)\s+(\d+MiB|N/A)\s*\|$')
+    in_procs = False
+    for line in (table_text or '').splitlines():
+        stripped = line.strip()
+        if 'Processes:' in stripped:
+            in_procs = True
+            continue
+        if not in_procs:
+            continue
+        m = row_re.match(stripped)
+        if not m:
+            continue
+        idx = int(m.group(1))
+        pid = int(m.group(2))
+        ptype = m.group(3)
+        name = m.group(4).strip()
+        mem = m.group(5).strip()
+        uuid = (uuid_by_index or {}).get(idx, f'index:{idx}')
+        if wanted and uuid.lower() not in wanted:
+            continue
+        key = (uuid.lower(), pid, name)
+        if key not in found:
+            found[key] = {'gpu_uuid': uuid, 'pid': pid, 'name': name, 'type': ptype, 'memory': mem}
+        elif ptype != 'C':
+            found[key]['type'] = ptype
+    return list(found.values())
+
+
+def query_gpu_processes(target_uuids=None, timeout=5):
+    """Best-effort query of active compute/graphics processes on NVIDIA GPUs."""
+    try:
+        smi_map = subprocess.run(
+            ['nvidia-smi', '--query-gpu=index,uuid', '--format=csv,noheader'],
+            capture_output=True, text=True, timeout=timeout, encoding='utf-8', errors='replace',
+            **hidden_options(),
+        )
+        uuid_by_index = {}
+        for line in (smi_map.stdout or '').splitlines():
+            parts = [p.strip() for p in line.split(',')]
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].startswith('GPU-'):
+                uuid_by_index[int(parts[0])] = parts[1]
+        comp = subprocess.run(
+            ['nvidia-smi', '--query-compute-apps=gpu_uuid,pid,process_name,used_memory', '--format=csv,noheader,nounits'],
+            capture_output=True, text=True, timeout=timeout, encoding='utf-8', errors='replace',
+            **hidden_options(),
+        )
+        table = subprocess.run(
+            ['nvidia-smi'],
+            capture_output=True, text=True, timeout=timeout, encoding='utf-8', errors='replace',
+            **hidden_options(),
+        )
+        return parse_nvidia_smi_processes(comp.stdout, table.stdout, uuid_by_index=uuid_by_index, target_uuids=target_uuids)
+    except Exception:
+        return []
 
 class ProfileExecutionManager:
     def __init__(self):
@@ -221,7 +297,7 @@ class ProfileExecutionManager:
             raise ValueError(tr('{gpu}: переключение в TCC заблокировано — дисплей активен или его состояние неизвестно. Отключите мониторы от этой карты и подключите их к GPU, остающейся в WDDM.', gpu=device.name))
         return True, warnings
 
-    def _execute_plan(self, plan, top, changes, gpu_profile_id=None):
+    def _execute_plan(self, plan, top, changes, gpu_profile_id=None, force_live=False):
         use_service = gpu_service_client.is_service_running()
         if supervisor.status('service:strata').get('running') or getattr(pm, 'is_strata_running', lambda: False)():
             stopped_strata = pm.stop_strata()
@@ -235,6 +311,17 @@ class ProfileExecutionManager:
             stopped = pm.stop_llama_swap()
             if not stopped['Success']:
                 return {'Success': False, 'Message': tr('{reason} Затем повторите переключение GPU.', reason=stopped['Message'])}
+        if not force_live:
+            busy = query_gpu_processes([p['gpu_stable_id'] for p in plan])
+            if busy:
+                names = ', '.join(f"{Path(p['name']).name} (PID {p['pid']})" if p.get('pid') else Path(p['name']).name for p in busy[:5])
+                return {
+                    'Success': False,
+                    'BusyProcesses': busy,
+                    'CanScheduleReboot': True,
+                    'Plan': plan,
+                    'Message': tr('Живое переключение GPU заблокировано: карты заняты процессами ({procs}). Закройте их или выберите «Применить при перезагрузке».', procs=names),
+                }
         config.update({'active_model_profile': 'none', 'active_preset': None})
         self.rollback_plan = [{'gpu_stable_id': p['gpu_stable_id'], 'target_mode': top.get_device_by_uuid(p['gpu_stable_id']).driver_mode} for p in plan]
         self.state = 'SWITCHING'
@@ -296,7 +383,37 @@ class ProfileExecutionManager:
         response['Devices'] = self.gpu_status(verified)['Devices']
         return response
 
-    def set_gpu_mode(self, target_mode, gpu_selector=None, check_agents=False):
+    def schedule_gpu_plan(self, plan, reboot=False):
+        """Schedule a one-shot GPU mode switch for next Windows boot (before user apps start)."""
+        if not plan:
+            return {'Success': False, 'Message': tr('План переключения GPU пуст.')}
+        if not gpu_service_client.is_service_running():
+            return {'Success': False, 'Message': tr('Для переключения при перезагрузке нужна работающая служба LocalAgentGpuModeHelper (установите в «Настройках»).')}
+        res = gpu_service_client.schedule_driver_mode_plan(plan)
+        if not res.get('Success'):
+            return res
+        if reboot:
+            try:
+                subprocess.Popen(
+                    ['shutdown', '/r', '/t', '5', '/c', tr('LAAS: перезагрузка для безопасного переключения режима GPU')],
+                    **hidden_options(),
+                )
+                return {**res, 'Rebooting': True, 'Message': tr('План сохранён. Windows перезагрузится через 5 секунд и применит режим GPU до входа в систему.')}
+            except Exception as exc:
+                return {**res, 'Rebooting': False, 'Message': tr('План сохранён на следующую перезагрузку, но не удалось запустить ребут: {error}', error=exc)}
+        return {**res, 'Rebooting': False, 'Message': tr('План сохранён. Переключение GPU выполнится автоматически при следующей перезагрузке Windows до запуска приложений.')}
+
+    def get_pending_gpu_plan(self):
+        if not gpu_service_client.is_service_running():
+            return {'Success': False, 'PendingPlan': None, 'LastBootResult': None}
+        return gpu_service_client.get_pending_plan()
+
+    def clear_pending_gpu_plan(self):
+        if not gpu_service_client.is_service_running():
+            return {'Success': False, 'Message': tr('Служба LocalAgentGpuModeHelper не запущена.')}
+        return gpu_service_client.clear_pending_plan()
+
+    def set_gpu_mode(self, target_mode, gpu_selector=None, check_agents=False, on_reboot=False, reboot=False, force_live=False):
         """Switch one GPU (by index/UUID/name) or 'all' NVIDIA GPUs to TCC or WDDM."""
         with self._lock:
             try:
@@ -328,8 +445,11 @@ class ProfileExecutionManager:
                         'Warnings': warnings,
                         'Devices': self.gpu_status(top)['Devices'],
                     }
-                result = self._execute_plan(plan, top, changes)
-                result['Changed'] = bool(result.get('Success'))
+                if on_reboot:
+                    result = self.schedule_gpu_plan(plan, reboot=reboot)
+                else:
+                    result = self._execute_plan(plan, top, changes, force_live=force_live)
+                result['Changed'] = bool(result.get('Success')) and not on_reboot
                 result['Plan'] = plan
                 result['Changes'] = changes
                 if warnings:
@@ -341,7 +461,7 @@ class ProfileExecutionManager:
             finally:
                 self.state = 'IDLE'
 
-    def apply_gpu_profile_only(self, gpu_profile_id, suppress_model_handling=False, expected_plan=None, check_agents=True):
+    def apply_gpu_profile_only(self, gpu_profile_id, suppress_model_handling=False, expected_plan=None, check_agents=True, on_reboot=False, reboot=False, force_live=False):
         with self._lock:
             try:
                 top = topology_engine.discover_live(force=True, authoritative=True)
@@ -355,7 +475,9 @@ class ProfileExecutionManager:
                     return {'Success': True, 'Message': tr('Переключение GPU не требуется: режимы уже соответствуют профилю'), **preview}
                 if check_agents and any(supervisor.status(k)['running'] for k in supervisor.records if k.startswith(('agent:', 'frontend:'))):
                     return {'Success': False, 'Message': tr('Перед переключением GPU завершите и закройте агентов, запущенных из Station.')}
-                return {**preview, **self._execute_plan(plan, top, preview['Changes'], gpu_profile_id=gpu_profile_id)}
+                if on_reboot:
+                    return {**preview, **self.schedule_gpu_plan(plan, reboot=reboot)}
+                return {**preview, **self._execute_plan(plan, top, preview['Changes'], gpu_profile_id=gpu_profile_id, force_live=force_live)}
             except Exception as exc:
                 self.log(str(exc))
                 return {'Success': False, 'Message': str(exc)}

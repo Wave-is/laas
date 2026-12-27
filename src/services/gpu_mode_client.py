@@ -8,7 +8,15 @@ from ctypes import wintypes as W
 from ..i18n import tr
 
 PIPE_NAME = r'\\.\pipe\LocalAgentGpuModeHelper'
-ACTIONS = {'GetHardwareStatus', 'GetDriverModes', 'ApplyDriverModePlan', 'CancelSwitch'}
+ACTIONS = {
+    'GetHardwareStatus',
+    'GetDriverModes',
+    'ApplyDriverModePlan',
+    'ScheduleDriverModePlan',
+    'GetPendingPlan',
+    'ClearPendingPlan',
+    'CancelSwitch',
+}
 
 def validate_plan(plan):
     if not isinstance(plan, list) or len(plan) > 64:
@@ -46,7 +54,7 @@ class GpuModeServiceClient:
             return {'Success': False, 'Message': tr('Служба GPU не поддерживает это действие')}
         request = {'Action': action}
         if payload:
-            if action != 'ApplyDriverModePlan' or set(payload) != {'Plan'}:
+            if action not in ('ApplyDriverModePlan', 'ScheduleDriverModePlan') or set(payload) != {'Plan'}:
                 return {'Success': False, 'Message': tr('Некорректные данные запроса к службе GPU')}
             try:
                 request['Plan'] = validate_plan(payload['Plan'])
@@ -126,6 +134,12 @@ class GpuModeServiceClient:
         return self.send_request('GetDriverModes')
     def apply_driver_mode_plan(self, plan, timeout_ms=60000):
         return self.send_request('ApplyDriverModePlan', {'Plan': plan}, timeout_ms)
+    def schedule_driver_mode_plan(self, plan, timeout_ms=10000):
+        return self.send_request('ScheduleDriverModePlan', {'Plan': plan}, timeout_ms)
+    def get_pending_plan(self, timeout_ms=5000):
+        return self.send_request('GetPendingPlan', timeout_ms=timeout_ms)
+    def clear_pending_plan(self, timeout_ms=5000):
+        return self.send_request('ClearPendingPlan', timeout_ms=timeout_ms)
     def cancel_switch(self):
         return self.send_request('CancelSwitch')
 

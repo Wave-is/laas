@@ -1,5 +1,18 @@
 # Work log
 
+## 2026-12-27 — Безопасное переключение GPU при перезагрузке и защита от занятых процессов (`v0.2.0-beta.50`)
+
+1. **Причина**:
+   - На WavePC после живого `nvidia-smi -dm` одна RTX A5000 (`00000000:01:00.0`) ушла в `Error / CM_PROB_FAILED_POST_START` (Code 43), даже при мониторах на Intel UHD 770.
+
+2. **Что сделано**:
+   - `src/services/LocalAgentGpuModeHelper.cs`: добавлены действия `ScheduleDriverModePlan`, `GetPendingPlan`, `ClearPendingPlan`, защищённое хранилище `%ProgramData%\LocalAgentAIStation\gpu-helper\pending-gpu-plan.json` и одноразовое применение плана при старте службы (`ApplyPendingOnBoot`) до входа пользователя с немедленным удалением файла плана (защита от цикла перезагрузок).
+   - `src/services/gpu_mode_client.py`: добавлены методы `schedule_driver_mode_plan`, `get_pending_plan`, `clear_pending_plan`.
+   - `src/gpu_modes.py`: добавлены `parse_nvidia_smi_processes()`, `query_gpu_processes()` (учитывает `C`, `G`, `C+G`), блокировка живого `-dm` при наличии чужих процессов на целевой карте (`CanScheduleReboot: True`), `schedule_gpu_plan()`, `get_pending_gpu_plan()`, `clear_pending_gpu_plan()`, флаги `on_reboot` / `reboot` / `force_live`.
+   - `src/ui/gpu_confirmation.py`: кнопки **«При перезагрузке»**, **«Перезагрузить сейчас»** и **«Сейчас (без ребута)»**; при блокировке живого переключения предлагается отложить до следующей перезагрузки.
+   - `main.pyw`: добавлены CLI-флаги `--on-reboot`, `--reboot`, `--force-live` для `--gpu-mode` и `--gpu-profile`.
+   - `locales/en/gpu_boot.json`, `locales/uk/gpu_boot.json`, `tests/test_gpu_boot_switch.py`.
+
 ## 2026-12-26 — Единый OTA-менеджер движков (`v0.2.0-beta.49`)
 
 1. **Что сделано**:

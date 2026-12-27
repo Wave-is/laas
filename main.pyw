@@ -63,6 +63,9 @@ def main():
     parser.add_argument('--gpu-mode', type=str, help='Switch GPU driver mode to TCC or WDDM')
     parser.add_argument('--gpu', type=str, help='Target GPU index, UUID, name, or "all" for --gpu-mode')
     parser.add_argument('--gpu-profile', type=str, help='Apply a GPU hardware profile (e.g. gpu-all-tcc, gpu-all-wddm)')
+    parser.add_argument('--on-reboot', action='store_true', help='Schedule GPU mode switch for next Windows boot instead of live switching')
+    parser.add_argument('--reboot', action='store_true', help='With --on-reboot: reboot Windows in 5 seconds after scheduling')
+    parser.add_argument('--force-live', action='store_true', help='Bypass active GPU process guard during live switch')
     parser.add_argument('--output', type=Path, help='Write the diagnostic or CLI result to this file')
     parser.add_argument('--data-dir', type=Path, help='Use this persistent Station data directory')
     parser.add_argument('--migrate', action='store_true', help='Preview legacy migration')
@@ -90,12 +93,18 @@ def main():
         return 0 if report.get('Success', True) else 1
     if args.gpu_mode:
         from src.gpu_modes import gpu_mode_manager
-        result = gpu_mode_manager.set_gpu_mode(args.gpu_mode, gpu_selector=args.gpu, check_agents=False)
+        result = gpu_mode_manager.set_gpu_mode(
+            args.gpu_mode, gpu_selector=args.gpu, check_agents=False,
+            on_reboot=args.on_reboot, reboot=args.reboot, force_live=args.force_live,
+        )
         _write_cli_output(result, args.output)
         return 0 if result.get('Success') else 1
     if args.gpu_profile:
         from src.gpu_modes import gpu_mode_manager
-        result = gpu_mode_manager.apply_gpu_profile_only(args.gpu_profile, check_agents=False)
+        result = gpu_mode_manager.apply_gpu_profile_only(
+            args.gpu_profile, check_agents=False,
+            on_reboot=args.on_reboot, reboot=args.reboot, force_live=args.force_live,
+        )
         _write_cli_output(result, args.output)
         return 0 if result.get('Success') else 1
     if args.migrate:
