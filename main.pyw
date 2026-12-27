@@ -93,18 +93,26 @@ def main():
         return 0 if report.get('Success', True) else 1
     if args.gpu_mode:
         from src.gpu_modes import gpu_mode_manager
-        result = gpu_mode_manager.set_gpu_mode(
-            args.gpu_mode, gpu_selector=args.gpu, check_agents=False,
-            on_reboot=args.on_reboot, reboot=args.reboot, force_live=args.force_live,
-        )
+        extra = {}
+        if args.on_reboot:
+            extra['on_reboot'] = True
+        if args.reboot:
+            extra['reboot'] = True
+        if args.force_live:
+            extra['force_live'] = True
+        result = gpu_mode_manager.set_gpu_mode(args.gpu_mode, gpu_selector=args.gpu, check_agents=False, **extra)
         _write_cli_output(result, args.output)
         return 0 if result.get('Success') else 1
     if args.gpu_profile:
         from src.gpu_modes import gpu_mode_manager
-        result = gpu_mode_manager.apply_gpu_profile_only(
-            args.gpu_profile, check_agents=False,
-            on_reboot=args.on_reboot, reboot=args.reboot, force_live=args.force_live,
-        )
+        extra = {}
+        if args.on_reboot:
+            extra['on_reboot'] = True
+        if args.reboot:
+            extra['reboot'] = True
+        if args.force_live:
+            extra['force_live'] = True
+        result = gpu_mode_manager.apply_gpu_profile_only(args.gpu_profile, check_agents=False, **extra)
         _write_cli_output(result, args.output)
         return 0 if result.get('Success') else 1
     if args.migrate:
