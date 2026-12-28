@@ -1,5 +1,15 @@
 # Work log
 
+## 2026-12-28 — Исправление цикла повторного обновления `seppia` (`v0.2.0-beta.51`)
+
+1. **Причина**:
+   - В `src/engines/seppia.py::find_seppia_executable()` папка `model_server.bundled_runtime_dir()` стояла **раньше** `model_server.runtime_dir()`.
+   - Из-за этого в установленном EXE после каждого обновления в `engines\active-*` (`seppia-v0.8.5`, `seppia-v0.8.6` — 3+ раза подряд) Station всё равно находила старый встроенный `seppia v0.8.3`, снова показывала обновление `v0.8.3 → v0.8.6` и при обновлении `llama.cpp` даже копировала старый `v0.8.3` обратно в новый `active-*`.
+
+2. **Исправление**:
+   - `src/engines/seppia.py`: `model_server.runtime_dir()` перенесён перед `model_server.bundled_runtime_dir()`, как в `model_server.find_executable()`.
+   - `tests/test_engine_ota.py`: добавлен регрессионный тест `test_find_seppia_prefers_runtime_dir_over_bundled`.
+
 ## 2026-12-27 — Безопасное переключение GPU при перезагрузке и защита от занятых процессов (`v0.2.0-beta.50`)
 
 1. **Причина**:

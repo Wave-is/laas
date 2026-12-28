@@ -88,8 +88,8 @@ def find_seppia_executable(explicit_path=None):
     if cfg_exe:
         candidates.append(Path(cfg_exe))
     for folder in (
-        model_server.bundled_runtime_dir(),
         model_server.runtime_dir(),
+        model_server.bundled_runtime_dir(),
         Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/Local Agent AI Station/engine',
         Path(os.environ.get('ProgramFiles', '')) / 'Local Agent AI Station/engine',
         Path('D:/AI/seppia'),

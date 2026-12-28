@@ -124,3 +124,21 @@ def test_engine_update_config_defaults():
     assert 'engine_update_check' in config._data
     assert 'engine_update_interval_hours' in config._data
     assert isinstance(config.get('engine_update_check'), bool)
+
+
+def test_find_seppia_prefers_runtime_dir_over_bundled(tmp_path, monkeypatch):
+    from src.engines import seppia
+    bundled = tmp_path / 'bundled' / 'seppia'
+    managed = tmp_path / 'managed' / 'active-1' / 'seppia'
+    bundled.mkdir(parents=True)
+    managed.mkdir(parents=True)
+    b_exe = bundled / seppia.SEPPIA_EXE
+    m_exe = managed / seppia.SEPPIA_EXE
+    b_exe.write_bytes(b'old')
+    m_exe.write_bytes(b'new')
+
+    monkeypatch.setattr(seppia.config, 'get', lambda k, d=None: '' if k == 'seppia_executable' else d)
+    monkeypatch.setattr(seppia.model_server, 'bundled_runtime_dir', lambda: bundled.parent)
+    monkeypatch.setattr(seppia.model_server, 'runtime_dir', lambda: managed.parent)
+
+    assert seppia.find_seppia_executable() == m_exe
