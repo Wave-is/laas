@@ -10,6 +10,14 @@
    - `src/engines/seppia.py`: `model_server.runtime_dir()` перенесён перед `model_server.bundled_runtime_dir()`, как в `model_server.find_executable()`.
    - `tests/test_engine_ota.py`: добавлен регрессионный тест `test_find_seppia_prefers_runtime_dir_over_bundled`.
 
+3. **Проверки, сборка, установка и публикация**:
+   - `376 passed in 105.22s` (`pytest`), `10` проверок C# helper, `--doctor` exit `0` (`version: 0.2.0-beta.51`, `3` GPU).
+   - `Setup-x64.exe`: `1 382 529 185` байт (`SHA256: 7d928a9b4cef5bd2f366f14bd8bf4ebe5f49db219921108771c94f14ea328a40`).
+   - `Update-x64.exe`: `23 898 087` байт (`SHA256: b738779a2a9cfa698e17cacac8b6a37b3359ffcb0588ca01cc2fccce08846a72`).
+   - `exe_sha256: 982de76b7d87a6ffffdd2e51b884ec68a4fa709c94bd0007d1c89e6d9cc47e83`.
+   - Локальная установка обновлена через `Update-x64.exe` (`UPDATER_EXIT=0`), запущен PID `6420` (`ProductVersion: 0.2.0-beta.51`).
+   - Опубликован GitHub Release `v0.2.0-beta.51` (ID `500508936`, Latest, `prerelease: False`, все 6 ассетов).
+
 ## 2026-12-27 — Безопасное переключение GPU при перезагрузке и защита от занятых процессов (`v0.2.0-beta.50`)
 
 1. **Причина**:
