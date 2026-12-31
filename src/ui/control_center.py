@@ -405,7 +405,10 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
     def _initial_engine_update_check(self):
         if not self.stop_event.is_set() and config.get('engine_update_check', True):
             self._last_engine_update_check = time.time()
-            engine_update_manager.check_updates(background=True)
+            engine_update_manager.check_updates(
+                background=True,
+                auto_install=bool(config.get('engine_update_auto_install', True)),
+            )
 
     def page(self, name):
         page = ctk.CTkScrollableFrame(self.body, fg_color=BG, corner_radius=0)
@@ -1401,7 +1404,10 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
                     now = time.time()
                     if now - self._last_engine_update_check > eng_interval:
                         self._last_engine_update_check = now
-                        engine_update_manager.check_updates(background=True)
+                        engine_update_manager.check_updates(
+                            background=True,
+                            auto_install=bool(config.get('engine_update_auto_install', True)),
+                        )
             except Exception as exc:
                 if self.events.qsize() < 2:
                     self.events.put(('poll_error', str(exc), None))

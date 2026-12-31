@@ -1,6 +1,7 @@
 {
   "MoE с экспертным кэшем и подгрузкой из RAM": "MoE with expert cache and RAM streaming",
   "Автоматически проверять обновления движков (OTA)": "Automatically check for engine updates (OTA)",
+  "Автоматически обновлять движки в фоне": "Automatically update engines in the background",
   "Автоустановка Strata сейчас поддерживается только на Windows.": "Automatic Strata installation is currently supported on Windows only.",
   "Версия: проверка…": "Version: checking…",
   "Все установленные движки актуальны.": "All installed engines are up to date.",

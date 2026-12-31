@@ -841,8 +841,8 @@ class EngineUpdateManager:
             return t
         return work()
 
-    def check_updates(self, background=True, fetch=fetch_json, runner=run_version):
-        """Check GitHub releases for all 4 engines and update OTA state."""
+    def check_updates(self, background=True, fetch=fetch_json, runner=run_version, auto_install=False, installer=None):
+        """Check GitHub releases for all 4 engines and update OTA state (optionally auto-installing updates)."""
         with self._lock:
             if self.state in (EngineUpdateState.CHECKING, EngineUpdateState.INSTALLING):
                 return None
@@ -867,6 +867,8 @@ class EngineUpdateManager:
                     else:
                         self.last_message = tr('Все установленные движки актуальны.')
                 self._emit()
+                if avail and auto_install:
+                    self.install_components(list(avail.keys()), background=False, installer=installer, fetch=fetch, runner=runner)
                 return self.get_status_dict()
             except Exception as exc:
                 with self._lock:

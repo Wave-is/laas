@@ -1,5 +1,14 @@
 # Work log
 
+## 2026-12-31 — Фоновое автообновление движков по умолчанию (`v0.2.0-beta.52`)
+
+1. **Что сделано**:
+   - `src/config.py`: добавлен параметр `engine_update_auto_install: True` (с валидацией типа `bool`).
+   - `src/engine_updates.py`: в `EngineUpdateManager.check_updates()` добавлены аргументы `auto_install=False, installer=None`; при `auto_install=True` обнаруженные обновления установленных движков сразу устанавливаются в фоне в новую версию `engines\active-*` без перезапуска работающего сервера.
+   - `src/ui/control_center.py`: `_initial_engine_update_check()` и периодическая проверка в `_poll()` передают `auto_install=bool(config.get('engine_update_auto_install', True))`.
+   - `src/ui/pages/maintenance.py`: добавлен переключатель **«Автоматически обновлять движки в фоне»** (`engine_update_auto_install`).
+   - `locales/en/engine_ota.json`, `locales/uk/engine_ota.json`, `tests/test_engine_ota.py`.
+
 ## 2026-12-28 — Исправление цикла повторного обновления `seppia` (`v0.2.0-beta.51`)
 
 1. **Причина**:

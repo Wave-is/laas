@@ -122,8 +122,34 @@ def test_engine_update_manager_check_and_install(monkeypatch):
 
 def test_engine_update_config_defaults():
     assert 'engine_update_check' in config._data
+    assert 'engine_update_auto_install' in config._data
     assert 'engine_update_interval_hours' in config._data
     assert isinstance(config.get('engine_update_check'), bool)
+    assert config.get('engine_update_auto_install') is True
+
+
+def test_engine_update_manager_auto_install(monkeypatch):
+    mgr = engine_updates.EngineUpdateManager()
+    fake_current = {
+        'cuda_major': 13,
+        'cuda_major_hint': 13,
+        engine_updates.LLAMA: {'path': Path('llama-server.exe'), 'version': {'build': 13644, 'label': 'b13644'}, 'installed': True},
+        engine_updates.SWAP: {'path': Path('llama-swap.exe'), 'version': {'build': 290, 'label': 'v290'}, 'installed': True},
+        engine_updates.SEPPIA: {'path': Path('seppia.exe'), 'version': {'tag': 'v0.9.0', 'label': 'v0.9.0'}, 'installed': True},
+        engine_updates.STRATA: {'path': None, 'version': None, 'installed': False},
+    }
+    monkeypatch.setattr(engine_updates, 'installed', lambda runner=None: fake_current)
+    installed_list = []
+
+    def fake_install(cur, upd, comps, progress=None):
+        installed_list.extend(comps)
+        fake_current[engine_updates.LLAMA] = {'path': Path('llama-server.exe'), 'version': {'build': 14000, 'label': 'b14000'}, 'installed': True}
+        return Path('active-auto')
+
+    snap = mgr.check_updates(background=False, fetch=_fake_releases, auto_install=True, installer=fake_install)
+    assert installed_list == [engine_updates.LLAMA]
+    assert snap['state'] == engine_updates.EngineUpdateState.DONE
+    assert snap['available_updates'] == {}
 
 
 def test_find_seppia_prefers_runtime_dir_over_bundled(tmp_path, monkeypatch):

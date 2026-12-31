@@ -71,6 +71,9 @@ class MaintenancePage:
         self.engine_auto_check_var = ctk.BooleanVar(value=config.get('engine_update_check', True))
         ctk.CTkSwitch(sw_eng, text=tr('Автоматически проверять обновления движков (OTA)'),
             variable=self.engine_auto_check_var, command=self._on_toggle_engine_auto_check).pack(side='left', padx=(0, 20), pady=(4, 6))
+        self.engine_auto_install_var = ctk.BooleanVar(value=config.get('engine_update_auto_install', True))
+        ctk.CTkSwitch(sw_eng, text=tr('Автоматически обновлять движки в фоне'),
+            variable=self.engine_auto_install_var, command=self._on_toggle_engine_auto_install).pack(side='left', padx=(0, 20), pady=(4, 6))
 
         row = self.row(card)
         self.button(row, tr('Страница llama.cpp ↗'), lambda: webbrowser.open(engine_updates.RELEASES_PAGE[engine_updates.LLAMA]), width=165)
@@ -215,6 +218,9 @@ class MaintenancePage:
 
     def _on_toggle_engine_auto_check(self):
         config.update({'engine_update_check': bool(self.engine_auto_check_var.get())})
+
+    def _on_toggle_engine_auto_install(self):
+        config.update({'engine_update_auto_install': bool(self.engine_auto_install_var.get())})
 
     def _check_engine_updates(self):
         engine_updates.engine_update_manager.check_updates(background=True)
