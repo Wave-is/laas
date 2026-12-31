@@ -9,6 +9,15 @@
    - `src/ui/pages/maintenance.py`: добавлен переключатель **«Автоматически обновлять движки в фоне»** (`engine_update_auto_install`).
    - `locales/en/engine_ota.json`, `locales/uk/engine_ota.json`, `tests/test_engine_ota.py`.
 
+2. **Проверки, сборка, установка и публикация**:
+   - `377 passed in 105.96s` (`pytest`), `10` проверок C# helper, `--doctor` exit `0` (`version: 0.2.0-beta.52`, `3` GPU).
+   - `Setup-x64.exe`: `1 382 494 808` байт (`SHA256: 9ad8c8bd7b1c82339ca23b09b1e9fe71f0ecc30ad027922e600050fcd59976b6`).
+   - `Update-x64.exe`: `23 892 403` байт (`SHA256: 19d27b31e2e36a374dade6003c14d559c9aea5ff32a54ef688c7e0eb362c27c5`).
+   - `exe_sha256: 5a885dea626bb2f11261d3ad2574d1b7d223e47fe1101da14fac6eee534d6af2`.
+   - Локальная установка обновлена через `Update-x64.exe` (`UPDATER_EXIT=0`), запущен PID `12728` (`ProductVersion: 0.2.0-beta.52`).
+   - Опубликован GitHub Release `v0.2.0-beta.52` (ID `505738892`, Latest, `prerelease: False`, все 6 ассетов).
+   - Git Credential Manager переведён на постоянное хранилище `dpapi` (`credential.credentialStore=dpapi`, `credential.githubAuthModes=oauth`).
+
 ## 2026-12-28 — Исправление цикла повторного обновления `seppia` (`v0.2.0-beta.51`)
 
 1. **Причина**:
