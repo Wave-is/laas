@@ -10,7 +10,15 @@
    - `src/version.py` (`0.2.0-beta.53`), `tools/publish_release.py`.
    - Локальный `C:\Users\iswav\AppData\Local\LocalAgentAIStation\config\station.yaml`: выставлено `startup.minimized: true`.
 
-2. **Статус**: в процессе сборки и публикации `v0.2.0-beta.53` (`tests/test_startup.py`: `33 passed in 2.45s`).
+2. **Проверки, сборка, установка и публикация**:
+   - `384 passed in 111.90s` (`pytest`), `10` проверок C# helper, `--doctor` exit `0` (`version: 0.2.0-beta.53`, `3` GPU).
+   - Встроенные движки обновлены: `seppia v0.9.0 (cu134)`, `llama.cpp b13895 (CUDA 13.5)`, `llama-swap v288`.
+   - `Setup-x64.exe`: `1 311 533 728` байт (`SHA256: d43d3abdf1710304f6746d66c3e1b0af3de434dfcb0409e0f5281e2286bfa408`).
+   - `Update-x64.exe`: `23 891 162` байт (`SHA256: f5cd260d174ec0e0f19f6399f396c82786c88988252e8ce3206fc560ae0fc85e`).
+   - `exe_sha256: 7973b91e64ec2a747e52e0fd54f674df06b7ee885f3dec09bc2125e0a154a018`.
+   - Коммит `a87521610efd003f50559dde2f54b489296a0f6c` отправлен в `origin/main`.
+   - Опубликован GitHub Release `v0.2.0-beta.53` (ID `507414387`, Latest, `prerelease: False`, все 6 ассетов: `988617392`, `988623513`, `988623704`, `988623836`, `988623882`, `988623950`).
+   - Локальная установка обновлена через `Update-x64.exe` (`UPDATER_EXIT=0`), запущена через `Win32_Process.Create`, подтверждён живой процесс `PID 43968` (`ProductVersion: 0.2.0-beta.53`).
 
 ## 2026-12-31 — Фоновое автообновление движков по умолчанию (`v0.2.0-beta.52`)
 
