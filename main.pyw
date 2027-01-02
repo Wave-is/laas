@@ -150,7 +150,7 @@ def main():
             kernel32.SetPriorityClass(handle, 0x00008000)
         except Exception as exc:
             logging.warning('Could not elevate process priority: %s', exc)
-    app = ControlCenter(start_minimized=args.minimized, no_tray=args.no_tray, skip_startup=args.no_startup)
+    app = ControlCenter(start_minimized=args.minimized, no_tray=args.no_tray, skip_startup=args.no_startup, from_startup=args.startup)
     instance.listen(lambda: app.events.put(('show', None, None)))
     def report_callback_exception(kind, value, tb):
         logging.error('UI action failed', exc_info=(kind, value, tb))

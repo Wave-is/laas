@@ -23,6 +23,7 @@ from ..storage import read_document, atomic_write, digest
 from ..agent_sync import apply_preview
 from ..tray_renderer import renderer
 from ..shared_services import shared_services
+from ..startup import should_start_minimized
 from ..branding import mark_image
 from ..i18n import LANGUAGES, current_language, tr
 from ..app_updates import update_manager, UpdateState
@@ -194,8 +195,16 @@ class EngineSwitch(ctk.CTkFrame):
             self._apply_styles()
 
 class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, MonitoringPage, LogsPage, SchedulesPage, MaintenancePage, WatchdogSection, FirstRunWizard, AgentControls, StartupControls, ServiceControls, GpuControls, TrayControls, ctk.CTk):
-    def __init__(self, start_minimized=False, no_tray=False, skip_startup=False):
+    def __init__(self, start_minimized=False, no_tray=False, skip_startup=False, from_startup=False):
         super().__init__()
+        early_minimized = should_start_minimized(
+            start_minimized=start_minimized,
+            from_startup=from_startup,
+            startup_cfg=config.get('startup'),
+            has_tray=not no_tray,
+        )
+        if early_minimized:
+            self.withdraw()
         ctk.set_appearance_mode('dark')
         self.title(tr('{app} — центр управления', app=APP_NAME))
         self.geometry('1180x790')
@@ -273,8 +282,16 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
             self._create_tray()
         if profile_storage.warnings:
             self.after(3000, lambda: self.status_label.configure(text=tr('Предупреждение: {details}', details='; '.join(profile_storage.warnings)[:380]), text_color='#f8ad88'))
-        if (start_minimized or config.get('startup', {}).get('minimized', False)) and self.tray:
+        minimized_in_tray = should_start_minimized(
+            start_minimized=start_minimized,
+            from_startup=from_startup,
+            startup_cfg=config.get('startup'),
+            has_tray=bool(self.tray),
+        )
+        if minimized_in_tray:
             self.withdraw()
+        elif early_minimized:
+            self.deiconify()
         self._last_update_check = time.time()
         update_manager.subscribe(self._on_app_update_event)
         if config.get('app_update_check', True):
@@ -285,7 +302,7 @@ class ControlCenter(ModelsPage, HardwarePage, DisplaysPage, ClusterPage, Monitor
             self.after(25000, self._initial_engine_update_check)
         if config.get('global_hotkeys_enabled', True):
             self._setup_global_hotkeys(True)
-        if not config.get('first_run_completed') and not config.get('models_dir') and not no_tray and not start_minimized:
+        if not config.get('first_run_completed') and not config.get('models_dir') and not no_tray and not minimized_in_tray:
             self.after(1500, self._open_first_run_wizard)
         # Page modules may define _after_build_<name>(self) for work that needs the finished window.
         for name in sorted(n for n in dir(self) if n.startswith('_after_build_')):

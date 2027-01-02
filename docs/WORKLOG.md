@@ -1,5 +1,17 @@
 # Work log
 
+## 2027-01-02 — Запуск свёрнутым в трей по умолчанию при старте Windows (`v0.2.0-beta.53`)
+
+1. **Что сделано**:
+   - `src/startup.py`: `DEFAULT_STARTUP['minimized']` изменён на `True`, добавлена `should_start_minimized(start_minimized, from_startup, startup_cfg, has_tray)`.
+   - `main.pyw`: флаг `--startup` передаётся в `ControlCenter(..., from_startup=args.startup)`.
+   - `src/ui/control_center.py`: добавлено раннее `self.withdraw()` сразу после `super().__init__()` при запуске в трей (без мигания окна при старте ПК), возврат окна через `deiconify()` если трей не создался, подавление мастера первого запуска при старте в трей.
+   - `tests/test_startup.py`: обновлён дефолт и добавлены 7 параметризованных тестов `test_should_start_minimized_rules`.
+   - `src/version.py` (`0.2.0-beta.53`), `tools/publish_release.py`.
+   - Локальный `C:\Users\iswav\AppData\Local\LocalAgentAIStation\config\station.yaml`: выставлено `startup.minimized: true`.
+
+2. **Статус**: в процессе сборки и публикации `v0.2.0-beta.53` (`tests/test_startup.py`: `33 passed in 2.45s`).
+
 ## 2026-12-31 — Фоновое автообновление движков по умолчанию (`v0.2.0-beta.52`)
 
 1. **Что сделано**:

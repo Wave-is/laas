@@ -3,9 +3,19 @@ from copy import deepcopy
 from .storage import ConfigurationError
 from .i18n import tr
 
-DEFAULT_STARTUP = {'enabled': False, 'minimized': False, 'delay_seconds': 0,
+DEFAULT_STARTUP = {'enabled': False, 'minimized': True, 'delay_seconds': 0,
                    'model_id': 'none', 'frontend_ids': [], 'service_ids': [],
                    'stop_on_error': True}
+
+
+def should_start_minimized(start_minimized=False, from_startup=False, startup_cfg=None, has_tray=True) -> bool:
+    if not has_tray:
+        return False
+    if start_minimized:
+        return True
+    if from_startup:
+        return bool((startup_cfg or {}).get('minimized', DEFAULT_STARTUP['minimized']))
+    return False
 
 
 def startup_settings(value=None):

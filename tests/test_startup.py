@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import Mock
 import pytest
 from src.config import AppConfig
-from src.startup import startup_settings, startup_steps, StartupRunner
+from src.startup import should_start_minimized, startup_settings, startup_steps, StartupRunner
 from src.storage import ConfigurationError
 from src.ui.agent_controls import frontend_action_state
 
@@ -32,7 +32,7 @@ def fixture_runner():
 def test_new_or_old_configuration_starts_nothing(tmp_path):
     cfg = AppConfig(tmp_path / 'station.yaml')
     assert startup_steps(cfg.get('startup')) == []
-    assert cfg.get('startup')['minimized'] is False
+    assert cfg.get('startup')['minimized'] is True
     cfg.set('autostart', True)  # old unused field must not start models/agents
     assert startup_steps(AppConfig(cfg.path).get('startup')) == []
 
@@ -199,3 +199,16 @@ def test_desktop_opened_outside_station_is_running_but_not_stoppable(monkeypatch
     assert external == {'running': True, 'owned': False, 'pid': 4242}
     assert frontend_state_text(frontend, external) == 'Запущен вне Station, PID 4242'
     assert frontend_action_state(frontend, True, owned=False) == {'start': False, 'stop': False}
+
+
+@pytest.mark.parametrize('kwargs,expected', [
+    ({'from_startup': True}, True),
+    ({'from_startup': True, 'startup_cfg': {}}, True),
+    ({'from_startup': True, 'startup_cfg': {'minimized': False}}, False),
+    ({'from_startup': False, 'start_minimized': False, 'startup_cfg': {'minimized': True}}, False),
+    ({'start_minimized': True, 'startup_cfg': {'minimized': False}}, True),
+    ({'start_minimized': True, 'has_tray': False}, False),
+    ({'from_startup': True, 'startup_cfg': {'minimized': True}, 'has_tray': False}, False),
+])
+def test_should_start_minimized_rules(kwargs, expected):
+    assert should_start_minimized(**kwargs) is expected
